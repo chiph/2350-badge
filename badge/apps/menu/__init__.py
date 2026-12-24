@@ -12,7 +12,7 @@ badge.default_clear = color.rgb(0, 0, 0)
 
 import ui
 
-from app import shared as shared_apps
+from app import SHOW_EXPEDITION, shared as shared_apps
 from achievements import draw_marquee
 from celebration import Celebration
 from gallery import Viewer, prefetch
@@ -33,7 +33,8 @@ screen.antialias = image.X2
 screen.fill_rule = image.NON_ZERO
 
 apps = shared_apps("/system/apps")
-apps.achievements.listen()
+if SHOW_EXPEDITION:
+    apps.achievements.listen()
 tilt = ui.Tilt()
 opening = Opening(apps) if after_cold_boot() else None
 
