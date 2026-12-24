@@ -58,8 +58,8 @@ class InstallLcarsTest(unittest.TestCase):
         return status, output.getvalue()
 
     def test_install_then_undo_restores_every_file(self):
-        self.assertEqual(self.run_installer()[0], 0)
-        self.assertIn("SHOW_LCARS", (self.menu / "__init__.py").read_text())
+        self.assertEqual(self.run_installer("--start-on-lcars", "--no-intro")[0], 0)
+        self.assertIn("START_ON_LCARS = True\n", (self.menu / "__init__.py").read_text())
         self.assertTrue((self.menu / "lcars.py").is_file())
         intro = (self.badge / "startup" / "__init__.py").read_text()
         self.assertIn("SHOW_INTRO = False\n", intro)
@@ -106,16 +106,49 @@ class InstallLcarsTest(unittest.TestCase):
         self.assertEqual(self.snapshot(), self.original)
         self.assertFalse((self.badge / installer.BACKUPS).exists())
 
-    def test_keep_intro_and_unfamiliar_intros(self):
-        self.run_installer("--keep-intro")
+    def test_intro_choices_and_unfamiliar_intros(self):
+        self.run_installer("--intro")
         self.assertEqual((self.badge / "startup" / "__init__.py").read_text(), STOCK_INTRO)
-        self.run_installer()
-        self.run_installer("--keep-intro")
+        self.run_installer("--no-intro")
+        self.run_installer("--intro")
         self.assertIn("SHOW_INTRO = True\n", (self.badge / "startup" / "__init__.py").read_text())
 
         (self.badge / "startup" / "__init__.py").write_text("custom intro")
-        self.assertIn("left on", self.run_installer()[1])
+        self.assertIn("left on", self.run_installer("--no-intro")[1])
         self.assertEqual((self.badge / "startup" / "__init__.py").read_text(), "custom intro")
+
+    def settings(self):
+        return installer.current_settings(self.badge)
+
+    def test_nothing_is_switched_without_being_asked_for(self):
+        stock = {"start_on_lcars": False, "intro": True, "expedition": True, "mona": True}
+        self.run_installer()
+        self.assertEqual(self.settings(), stock)
+        self.assertEqual((self.badge / "startup" / "__init__.py").read_text(), STOCK_INTRO)
+
+        with mock.patch("builtins.input", side_effect=["", "", "", "", "y"]), contextlib.redirect_stdout(io.StringIO()):
+            installer.main(["--mount", str(self.badge), "--no-eject"])
+        self.assertEqual(self.settings(), stock)
+
+    def test_answers_are_applied_and_kept_by_updates(self):
+        chosen = {"start_on_lcars": True, "intro": False, "expedition": True, "mona": False}
+        with mock.patch("builtins.input", side_effect=["y", "y", "n", "y", "y"]), contextlib.redirect_stdout(io.StringIO()):
+            installer.main(["--mount", str(self.badge), "--no-eject"])
+        self.assertEqual(self.settings(), chosen)
+
+        (self.menu / "lcars.py").write_text("older version")
+        self.run_installer()
+        self.assertEqual(self.settings(), chosen)
+        with mock.patch("builtins.input", return_value=""), contextlib.redirect_stdout(io.StringIO()):
+            installer.main(["--mount", str(self.badge), "--no-eject"])
+        self.assertEqual(self.settings(), chosen)
+
+    def test_an_earlier_version_keeps_starting_on_lcars(self):
+        self.run_installer()
+        launcher = self.menu / "__init__.py"
+        launcher.write_text(launcher.read_text().replace("START_ON_LCARS = False", "SHOW_LCARS = True"))
+        self.run_installer()
+        self.assertIn("START_ON_LCARS = True\n", launcher.read_text())
 
     def test_undo_without_a_backup_is_refused(self):
         status, output = self.run_installer("--undo")

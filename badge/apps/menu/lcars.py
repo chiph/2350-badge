@@ -4,6 +4,7 @@ import sys
 import time
 
 import fetch
+import lcars_sky
 import missing_details
 import ntptime
 import ui
@@ -17,13 +18,15 @@ except ImportError:
 
 FONT_FILE = "/system/apps/menu/lcars.af"
 MAP_FILE = "/system/apps/menu/lcars_map.png"
+MOON_FILE = "/system/apps/menu/lcars_moon.png"
 
 # finds the rough location of the internet connection, so the city can be a nearby one
 PLACE_URL = "https://get.geojs.io/v1/ip/geo.json"
 WEATHER_URL = (
     "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
     "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
-    "&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto"
+    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+    "&forecast_days=2&timezone=auto"
     "&temperature_unit={units}&wind_speed_unit={wind}"
 )
 USER_URL = "https://api.github.com/users/{user}"
@@ -46,6 +49,8 @@ blue = color.rgb(153, 153, 255)
 rust = color.rgb(204, 102, 102)
 black = color.rgb(0, 0, 0)
 dim = color.rgb(60, 60, 110)
+white = color.rgb(255, 255, 255)
+shadow = color.rgb(0, 0, 0, 225)
 
 SIDEBAR = 56
 LEFT = SIDEBAR + 8
@@ -61,7 +66,12 @@ PANEL_PITCH = PANEL_HEIGHT + 3
 HEADER = 14
 CLOCK_SIZE = 62
 CAPITAL_HEIGHT = 0.75
+CHOOSE_TOP = 167
 APPS_TOP = 211
+
+# the four sections show any of these: top left, top right, bottom left, bottom right
+PANELS = ("weather", "forecast", "sky", "github", "iss", "systems")
+DEFAULT_PANELS = ["weather", "github", "sky", "systems"]
 
 WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
@@ -113,8 +123,10 @@ def elbow(width, height, bar, rising):
 class Feed:
     """One thing to download, how often, and what became of the last attempt."""
 
-    def __init__(self, name, url, every, battery_every, use):
+    def __init__(self, name, url, every, battery_every, use, panel=None):
         self.name = name
+        # the only panel that needs this, or None if it is always wanted
+        self.panel = panel
         self.url = url
         self.every = every
         self.battery_every = battery_every
@@ -140,8 +152,7 @@ class Feed:
 
 
 class Dashboard:
-    def __init__(self, app_count):
-        self.app_count = app_count
+    def __init__(self):
         self.data = {
             "city": "",
             "lat": None,
@@ -155,8 +166,12 @@ class Dashboard:
             "github": None,
             "github_at": 0,
             "user": "",
+            "panels": DEFAULT_PANELS,
         }
         State.load("lcars", self.data)
+        self.panels = list(self.data["panels"])
+        if len(self.panels) != 4 or len(set(self.panels)) != 4 or not set(self.panels) <= set(PANELS):
+            self.panels = list(DEFAULT_PANELS)
         self.user = setting("GITHUB_USERNAME")
         if self.data["user"] != self.user:
             self.data["user"] = self.user
@@ -168,9 +183,9 @@ class Dashboard:
         contribs_url = CONTRIBS_URL.format(user=self.user) if self.user else None
         self.place_feed = Feed("location", PLACE_URL, 360 * MINUTE, 360 * MINUTE, self.use_place)
         self.weather_feed = Feed("weather", self.weather_url(), 15 * MINUTE, 30 * MINUTE, self.use_weather)
-        self.user_feed = Feed("github", user_url, 60 * MINUTE, 120 * MINUTE, self.use_user)
-        self.contribs_feed = Feed("contributions", contribs_url, 60 * MINUTE, 120 * MINUTE, self.use_contribs)
-        self.iss_feed = Feed("iss", ISS_URL, MINUTE, 15 * MINUTE, self.use_iss)
+        self.user_feed = Feed("github", user_url, 60 * MINUTE, 120 * MINUTE, self.use_user, "github")
+        self.contribs_feed = Feed("contributions", contribs_url, 60 * MINUTE, 120 * MINUTE, self.use_contribs, "github")
+        self.iss_feed = Feed("iss", ISS_URL, MINUTE, 15 * MINUTE, self.use_iss, "iss")
         self.feeds = (self.place_feed, self.weather_feed, self.iss_feed, self.user_feed, self.contribs_feed)
         self.resume_cached()
 
@@ -187,18 +202,27 @@ class Dashboard:
             self.font = missing_details.mona_sans()
             self.font_scale = 0.8
         self.map = image.load(MAP_FILE)
+        self.moon = image.load(MOON_FILE)
+        self.sky = None
+        self.sky_key = None
+        self.on_choose = False
+        # the section being changed, or None on the normal screen
+        self.slot = None
+        self.before = None
         self.upper_elbow = elbow(196, UPPER_BAR + BAR - 31, BAR, False)
         self.lower_elbow = elbow(150, 42, BAR, True)
         self.tilt = ui.Tilt()
-        self.panels = image(screen.width, screen.height)
-        self.panels.antialias = image.X2
+        self.canvas = image(screen.width, screen.height)
+        self.canvas.antialias = image.X2
         self.drawn = None
 
     def resume_cached(self):
         """Carry on from what was saved before the last restart, if it is still fresh."""
         if not clock_valid():
             return
-        saved = [("weather", (self.weather_feed,)), ("github", (self.user_feed, self.contribs_feed))]
+        saved = [("github", (self.user_feed, self.contribs_feed))]
+        if self.data["weather"] and "next" in self.data["weather"]:
+            saved.append(("weather", (self.weather_feed,)))
         if self.data["place_ssid"] == self.ssid:
             saved.append(("place", (self.place_feed,)))
         for key, feeds in saved:
@@ -217,8 +241,7 @@ class Dashboard:
 
     # network
 
-    def leave(self):
-        """Drop any download in progress before another screen takes over."""
+    def drop_request(self):
         self.request = None
         self.loading = None
 
@@ -235,7 +258,8 @@ class Dashboard:
 
         charging = ui.read_battery()[0] or badge.usb_connected()
         sync_due = now >= self.sync_retry_at and (self.synced_at is None or now - self.synced_at >= CLOCK_SYNC_MS)
-        feed = next((feed for feed in self.feeds if feed.due(charging)), None)
+        wanted = (feed for feed in self.feeds if feed.panel is None or feed.panel in self.panels)
+        feed = next((feed for feed in wanted if feed.due(charging)), None)
         if feed is None and not sync_due:
             if not charging and wifi.is_connected():
                 wifi.disconnect()
@@ -275,7 +299,7 @@ class Dashboard:
                 return
         except (OSError, ValueError, KeyError, TypeError, IndexError) as reason:
             feed.fail(reason)
-        self.leave()
+        self.drop_request()
         gc.collect()
 
     def save(self, key):
@@ -305,6 +329,13 @@ class Dashboard:
             "humidity": round(now["relative_humidity_2m"]),
             "high": round(day["temperature_2m_max"][0]),
             "low": round(day["temperature_2m_min"][0]),
+            "next": {
+                "day": day["time"][1],
+                "sky": condition(day["weather_code"][1]),
+                "high": round(day["temperature_2m_max"][1]),
+                "low": round(day["temperature_2m_min"][1]),
+                "rain": day["precipitation_probability_max"][1],
+            },
         }
         self.save("weather")
 
@@ -388,16 +419,21 @@ class Dashboard:
                 target.pen = pen
                 target.rectangle(left, top, width, BAR)
         block(blue, 122, 42, "47-1701")
-        block(rust, 167, 41, "%02d" % self.app_count)
-        target.pen = orange
+        block(orange if self.on_choose else rust, CHOOSE_TOP, APPS_TOP - 3 - CHOOSE_TOP)
+        self.text(target, "PANELS", 6, CHOOSE_TOP + 12, 18, black, width=36)
+        target.pen = rust if self.on_choose else orange
         target.shape(shape.rounded_rectangle(0, APPS_TOP, SIDEBAR, 240 - APPS_TOP, 0, 0, 0, 14))
         self.text(target, "APPS", 7, APPS_TOP + 3, 20, black, width=32)
+        middle = CHOOSE_TOP + 21 if self.on_choose else APPS_TOP + 14
         target.pen = black
-        target.shape(shape.custom([vec2(43, APPS_TOP + 9), vec2(50, APPS_TOP + 14), vec2(43, APPS_TOP + 19)]))
+        target.shape(shape.custom([vec2(45, middle - 5), vec2(52, middle), vec2(45, middle + 5)]))
 
-    def draw_header(self, target, column, row, title, label, pen):
-        left = LEFT + column * (PANEL_WIDTH + 8)
-        top = PANEL_TOP + row * PANEL_PITCH
+    @staticmethod
+    def corner(slot):
+        return LEFT + slot % 2 * (PANEL_WIDTH + 8), PANEL_TOP + slot // 2 * PANEL_PITCH
+
+    def draw_header(self, target, slot, title, label, pen):
+        left, top = self.corner(slot)
         target.pen = pen
         target.shape(shape.rounded_rectangle(left, top, PANEL_WIDTH, HEADER, HEADER / 2))
         used = self.text(target, title, left + 8, top - 2, 15, black, width=66)
@@ -410,8 +446,8 @@ class Dashboard:
             used = self.text(target, name, left, y, 18, pen)
             self.text(target, value, left + width, y, 18, tan, right=True, width=width - used - 4)
 
-    def draw_weather(self, target, label):
-        left, top = self.draw_header(target, 0, 0, (self.data["city"] or "WEATHER").upper(), label, orange)
+    def draw_weather(self, target, slot, label):
+        left, top = self.draw_header(target, slot, (self.data["city"] or "WEATHER").upper(), label, orange)
         weather = self.data["weather"]
         if weather is None:
             self.text(target, "STAND BY" if self.ssid else "NEEDS WI-FI", left, top + 14, 24, dim)
@@ -425,11 +461,11 @@ class Dashboard:
         for index, row in enumerate(rows):
             self.text(target, row, left + PANEL_WIDTH, top + index * 18, 18, orange, right=True, width=PANEL_WIDTH - 56)
 
-    def draw_github(self, target, label):
-        left, top = self.draw_header(target, 1, 0, "GITHUB", label, blue)
+    def draw_github(self, target, slot, label):
+        left, top = self.draw_header(target, slot, "GITHUB", label, blue)
         github = self.data["github"]
         if github is None:
-            self.text(target, "ADD A USERNAME" if not self.user else "STAND BY", left, top + 14, 24, dim)
+            self.text(target, "ADD A USERNAME" if not self.user else "STAND BY", left, top + 14, 24, dim, width=PANEL_WIDTH)
             return
 
         def number(key):
@@ -444,8 +480,8 @@ class Dashboard:
             target.pen = tan if index == len(weeks) - 1 else lilac
             target.rectangle(left + 88 + index * 3, top + 52 - height, 2, height)
 
-    def draw_iss(self, target, label):
-        left, top = self.draw_header(target, 0, 1, "ISS", label, lilac)
+    def draw_iss(self, target, slot, label):
+        left, top = self.draw_header(target, slot, "ISS", label, lilac)
         map_top = top + 6
         target.blit(self.map, vec2(left, map_top))
         if self.iss is None:
@@ -459,79 +495,235 @@ class Dashboard:
         for index, row in enumerate(rows):
             self.text(target, row, left + PANEL_WIDTH, top + index * 18, 18, tan, right=True, width=PANEL_WIDTH - self.map.width - 4)
 
-    def draw_system(self, target, charging, level, free):
-        left, top = self.draw_header(target, 1, 1, "SYSTEMS", "CHARGING" if charging else "ON BATTERY", rust)
-        self.draw_rows(target, (("POWER", "%d%%" % level), ("STORAGE", "%.1f MB" % free), ("ATTITUDE", "")), left, top, PANEL_WIDTH, rust)
+    def draw_forecast(self, target, slot, label):
+        weather = self.data["weather"]
+        coming = weather and weather.get("next")
+        if not coming:
+            left, top = self.draw_header(target, slot, "FORECAST", label, orange)
+            self.text(target, "STAND BY" if self.ssid else "NEEDS WI-FI", left, top + 14, 24, dim)
+            return
+        year, month, day = (int(part) for part in coming["day"].split("-"))
+        weekday = WEEKDAYS[time.gmtime(time.mktime((year, month, day, 12, 0, 0, 0, 0)))[6]]
+        left, top = self.draw_header(target, slot, "FORECAST " + weekday, label, orange)
+        self.text(target, "%d\u00b0" % coming["high"], left, top + 2, 56, tan, width=52)
+        rain = "--" if coming["rain"] is None else "%d%%" % coming["rain"]
+        for index, row in enumerate((coming["sky"], "LOW %d\u00b0" % coming["low"], "RAIN " + rain)):
+            self.text(target, row, left + PANEL_WIDTH, top + index * 18, 18, orange, right=True, width=PANEL_WIDTH - 56)
 
-    def draw_panels(self, state):
-        target = self.panels
+    def update_sky(self):
+        """Work out the sky again each hour, or when the place or time zone changes."""
+        if not clock_valid():
+            self.sky = self.sky_key = None
+            return
+        local = int(time.time()) + (self.data["offset"] or 0)
+        key = (local // 3600, self.data["lat"], self.data["lon"], self.data["offset"])
+        if key == self.sky_key:
+            return
+        self.sky_key = key
+        _, lat, lon, offset = key
+        times = ("--:--",) * 4
+        if lat is not None and offset is not None:
+            midnight = local // 86400 * 86400 - offset
+            found = lcars_sky.crossings(lcars_sky.sun_height, midnight, lat, lon)
+            found += lcars_sky.crossings(lcars_sky.moon_height, midnight, lat, lon)
+            minutes = [None if when is None else (when - midnight + 30) // 60 for when in found]
+            times = tuple("--" if m is None else "%02d:%02d" % (m // 60, m % 60) for m in minutes)
+        self.sky = lcars_sky.phase(local - (offset or 0)) + (times,)
+
+    def draw_moon(self, target, x, y, turned):
+        """The moon as seen from here, with the part in shadow darkened."""
+        radius = self.moon.width / 2
+        southern = (self.data["lat"] or 0) < 0
+        disc = shape.circle(0, 0, radius)
+        disc.transform = mat3().translate(x, y).rotate(180 if southern else 0)
+        target.pen = brush.image(self.moon, mat3().translate(-radius, -radius), image.NEAREST)
+        target.shape(disc)
+
+        # the shadow runs from one edge of the disc to the curve where the light ends
+        side = -1 if turned < 180 else 1
+        if southern:
+            side = -side
+        light_ends = -side * math.cos(math.radians(turned))
+        radius += 1
+        edge, curve = [], []
+        for step in range(25):
+            angle = math.radians(step * 7.5 - 90)
+            across, down = radius * math.cos(angle), radius * math.sin(angle)
+            edge.append(vec2(x + side * across, y + down))
+            curve.append(vec2(x + light_ends * across, y + down))
+        target.pen = shadow
+        target.shape(shape.custom(edge + curve[::-1]))
+
+    def draw_sky(self, target, slot, _):
+        left, top = self.draw_header(target, slot, "SKY", self.sky[1] if self.sky else "", blue)
+        if self.sky is None:
+            self.text(target, "STAND BY" if self.ssid else "NEEDS WI-FI", left, top + 14, 24, dim)
+            return
+        turned, _, (sunrise, sunset, moonrise, moonset) = self.sky
+        self.draw_moon(target, left + 20, top + 28, turned)
+        sun, moon = left + PANEL_WIDTH - 38, left + PANEL_WIDTH
+        self.text(target, "SUN", sun, top + 1, 16, orange, right=True)
+        self.text(target, "MOON", moon, top + 1, 16, lilac, right=True)
+        for y, points, sun_time, moon_time in ((top + 18, 1, sunrise, moonrise), (top + 36, -1, sunset, moonset)):
+            middle = y + 10
+            target.pen = blue
+            target.shape(shape.custom([vec2(left + 44, middle + 3 * points), vec2(left + 47, middle - 3 * points), vec2(left + 50, middle + 3 * points)]))
+            self.text(target, sun_time, sun, y, 17, tan, right=True, width=33)
+            self.text(target, moon_time, moon, y, 17, tan, right=True, width=33)
+
+    def draw_systems(self, target, slot, label):
+        left, top = self.draw_header(target, slot, "SYSTEMS", label, rust)
+        rows = (("POWER", "%d%%" % round(ui.read_battery()[1])), ("STORAGE", "%.1f MB FREE" % self.free), ("ATTITUDE", ""))
+        self.draw_rows(target, rows, left, top, PANEL_WIDTH, rust)
+
+    def draw_canvas(self, labels):
+        target = self.canvas
         target.pen = black
         target.clear()
-        labels, online, battery, _ = state
         self.draw_frame(target)
         self.text(target, "LCARS", RIGHT, 0, 18, orange, right=True)
         self.text(target, self.ssid.upper() or "WI-FI", 262, 46, 18, blue, right=True, width=88)
-        self.text(target, online, RIGHT, 46, 18, tan, right=True, width=52)
-        self.draw_weather(target, labels[0])
-        self.draw_github(target, labels[1])
-        self.draw_iss(target, labels[2])
-        self.draw_system(target, *battery)
+        self.text(target, self.wifi_label(), RIGHT, 46, 18, tan, right=True, width=52)
+        for slot, (panel, label) in enumerate(zip(self.panels, labels)):
+            getattr(self, "draw_" + panel)(target, slot, label)
+        if self.slot is not None:
+            left, top = self.corner(self.slot)
+            left, top = left - 5, top - 3
+            width = min(left + PANEL_WIDTH + 10, screen.width) - left
+            height = min(top + PANEL_PITCH + 2, screen.height) - top
+            target.pen = white
+            target.rectangle(left, top, width, 2)
+            target.rectangle(left, top + height - 2, width, 2)
+            target.rectangle(left, top, 2, height)
+            target.rectangle(left + width - 2, top, 2, height)
 
     def draw_live(self):
         now = time.gmtime(time.time() + (self.data["offset"] or 0))
         if clock_valid():
             self.text(screen, "%02d:%02d:%02d" % (now[3], now[4], now[5]), LEFT, 2, CLOCK_SIZE, orange, width=108)
-            self.text(screen, "%s %d %s %d" % (WEEKDAYS[now[6]], now[2], MONTHS[now[1] - 1], now[0]), RIGHT, 15, 18, tan, right=True)
+            date = "%s %d %s %d" % (WEEKDAYS[now[6]], now[2], MONTHS[now[1] - 1], now[0])
             stardate = "STARDATE %02d%02d.%02d" % (now[0] % 100, now[1], now[2])
             if self.data["offset"] is None:
                 stardate = "UTC TIME"
-            self.text(screen, stardate, RIGHT, 30, 18, lilac, right=True)
         else:
             self.text(screen, "--:--:--", LEFT, 2, CLOCK_SIZE, dim, width=108)
-            self.text(screen, "SETTING CLOCK" if self.ssid else "CLOCK NEEDS WI-FI", RIGHT, 22, 18, lilac, right=True)
+            date = "SETTING CLOCK" if self.ssid else "CLOCK NEEDS WI-FI"
+            stardate = ""
+        if self.slot is not None:
+            date, stardate = "SELECT: CHANGE PANEL", "BACK: DONE"
+        self.text(screen, date, RIGHT, 15, 18, tan, right=True)
+        self.text(screen, stardate, RIGHT, 30, 18, lilac, right=True)
 
-        if self.iss is not None:
-            lat, lon, _ = self.iss
-            x = LEFT + (lon + 180) / 360 * self.map.width
-            y = PANEL_TOP + PANEL_PITCH + HEADER + 9 + (90 - lat) / 180 * self.map.height
-            pulse = (badge.ticks % 1500) / 1500
-            screen.pen = color.rgb(255, 153, 0, round(200 * (1 - pulse)))
-            screen.shape(shape.circle(x, y, 2 + 6 * pulse))
-            screen.pen = tan
-            screen.shape(shape.circle(x, y, 1.8))
+        for slot, panel in enumerate(self.panels):
+            left, top = self.corner(slot)
+            if panel == "iss" and self.iss is not None:
+                self.draw_station(left, top + HEADER + 9)
+            elif panel == "systems":
+                self.draw_attitude(left + 54, top + HEADER + 44)
 
+    def draw_station(self, left, top):
+        lat, lon, _ = self.iss
+        x = left + (lon + 180) / 360 * self.map.width
+        y = top + (90 - lat) / 180 * self.map.height
+        pulse = (badge.ticks % 1500) / 1500
+        screen.pen = color.rgb(255, 153, 0, round(200 * (1 - pulse)))
+        screen.shape(shape.circle(x, y, 2 + 6 * pulse))
+        screen.pen = tan
+        screen.shape(shape.circle(x, y, 1.8))
+
+    def draw_attitude(self, left, top):
         self.tilt.update()
-        left = LEFT + PANEL_WIDTH + 8 + 54
         width = PANEL_WIDTH - 54
-        top = PANEL_TOP + PANEL_PITCH + HEADER + 3 + 36 + 5
         screen.pen = dim
         screen.rectangle(left, top + 4, width, 2)
         screen.rectangle(left + width / 2 - 1, top, 2, 10)
         screen.pen = tan
         screen.rectangle(round(left + (width - 5) * (self.tilt.x + 1) / 2), top, 5, 10)
 
+    # buttons
+
+    def choose_slot(self, slot):
+        self.slot = slot
+        self.before = list(self.panels)
+
+    def next_panel(self):
+        """Show the next panel here, trading places if another section has it."""
+        old = self.before[self.slot]
+        new = PANELS[(PANELS.index(self.panels[self.slot]) + 1) % len(PANELS)]
+        self.panels = [old if panel == new else panel for panel in self.before]
+        self.panels[self.slot] = new
+        self.data["panels"] = self.panels
+        State.save("lcars", self.data)
+
+    def handle_buttons(self):
+        """Act on the buttons. Returns True to open the app list."""
+        if self.slot is None:
+            if badge.pressed(BUTTON_UP):
+                self.on_choose = True
+            if badge.pressed(BUTTON_DOWN):
+                self.on_choose = False
+            if badge.pressed(BUTTON_SELECT):
+                if not self.on_choose:
+                    self.drop_request()
+                    return True
+                self.choose_slot(0)
+            return False
+
+        if badge.pressed(BUTTON_BACK):
+            self.slot = None
+            self.on_choose = False
+        elif badge.pressed(BUTTON_SELECT):
+            self.next_panel()
+        else:
+            slot = self.slot
+            if badge.pressed(BUTTON_LEFT):
+                slot &= ~1
+            if badge.pressed(BUTTON_RIGHT):
+                slot |= 1
+            if badge.pressed(BUTTON_UP):
+                slot &= ~2
+            if badge.pressed(BUTTON_DOWN):
+                slot |= 2
+            if slot != self.slot:
+                self.choose_slot(slot)
+        return False
+
+    def panel_label(self, panel):
+        if panel in ("weather", "forecast"):
+            return self.weather_label()
+        if panel == "github":
+            feed = self.contribs_feed if self.loading is self.contribs_feed else self.user_feed
+            return self.feed_label(feed, self.data["github"] is not None)
+        if panel == "iss":
+            return self.feed_label(self.iss_feed, self.iss is not None)
+        if panel == "systems":
+            return "CHARGING" if ui.read_battery()[0] else "ON BATTERY"
+        return ""
+
     def update(self):
+        """Draw a frame. Returns True when it is time to open the app list."""
+        if self.handle_buttons():
+            return True
         self.step_network()
-        charging, level = ui.read_battery()
-        labels = (
-            self.weather_label(),
-            self.feed_label(self.contribs_feed if self.loading is self.contribs_feed else self.user_feed, self.data["github"] is not None),
-            self.feed_label(self.iss_feed, self.iss is not None),
-        )
+        if "sky" in self.panels:
+            self.update_sky()
         if self.drawn is None:
             self.free = badge.disk_free()[2] / 1048576
-        state = (labels, self.wifi_label(), (charging, round(level), self.free), self.iss)
+        labels = [self.panel_label(panel) for panel in self.panels]
+        level = round(ui.read_battery()[1])
+        state = (labels, self.panels, self.slot, self.on_choose, self.wifi_label(), level, self.iss, self.sky)
         if state != self.drawn:
-            self.draw_panels(state)
+            self.draw_canvas(labels)
             self.drawn = state
-        screen.blit(self.panels, vec2(0, 0))
+        screen.blit(self.canvas, vec2(0, 0))
         self.draw_live()
+        return False
 
 
-def create(app_count):
+def create():
     """The dashboard, or None so the launcher can carry on with its app list."""
     try:
-        return Dashboard(app_count)
+        return Dashboard()
     except Exception as reason:
         sys.print_exception(reason)
         return None

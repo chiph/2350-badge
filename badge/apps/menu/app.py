@@ -27,8 +27,8 @@ APP_ORDER = (
     "show",
 )
 
-# Set to True to bring back the Mona's Expedition tile and its IR beacon listener.
-SHOW_EXPEDITION = False
+# Set to False to hide the Mona's Expedition tile and stop listening for its IR beacons.
+SHOW_EXPEDITION = True
 
 GAP = 4
 GRID_WIDTH = 312
