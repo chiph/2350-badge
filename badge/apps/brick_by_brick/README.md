@@ -1,10 +1,10 @@
-# Block Stack
+# Brick by Brick
 
-Block Stack is a portrait falling-block puzzle for the Universe 2026 badge.
+Brick by Brick is a portrait falling-block puzzle for the Universe 2026 badge.
 
 ## Usage
 
-Open **Block Stack** from the badge menu and turn the badge 90 degrees
+Open **Brick by Brick** from the badge menu and turn the badge 90 degrees
 clockwise so the D-pad is on the right. The display stays in this fixed
 portrait layout.
 

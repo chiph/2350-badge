@@ -4,7 +4,7 @@ import os
 import sys
 
 
-APP_DIR = "/system/apps/block_stack"
+APP_DIR = "/system/apps/brick_by_brick"
 os.chdir(APP_DIR)
 sys.path.insert(0, APP_DIR)
 

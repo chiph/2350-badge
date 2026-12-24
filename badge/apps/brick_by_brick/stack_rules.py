@@ -1,4 +1,4 @@
-"""Hardware-independent rules for Block Stack."""
+"""Hardware-independent rules for Brick by Brick."""
 
 import random
 

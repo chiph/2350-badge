@@ -1,4 +1,4 @@
-"""Host-side checks for the Block Stack rules."""
+"""Host-side checks for the Brick by Brick rules."""
 
 from pathlib import Path
 import random
@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 
-APP = Path(__file__).resolve().parents[1] / "badge/apps/block_stack"
+APP = Path(__file__).resolve().parents[1] / "badge/apps/brick_by_brick"
 sys.path.insert(0, str(APP))
 try:
     import stack_rules as rules

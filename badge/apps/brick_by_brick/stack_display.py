@@ -104,7 +104,7 @@ class Display:
         self.rect(12, 90, self.width - 24, 140, self.border)
         self.rect(14, 92, self.width - 28, 136, self.background)
         if game.state == TITLE:
-            heading, detail, prompt = "BLOCK STACK", "D-pad on the right", "SELECT  /  Start"
+            heading, detail, prompt = "BRICK BY BRICK", "D-pad on the right", "SELECT  /  Start"
         elif game.state == PAUSED:
             heading, detail, prompt = "PAUSED", "MENU  /  Resume", "BACK  /  Restart"
         else:
