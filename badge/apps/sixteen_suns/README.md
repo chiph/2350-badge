@@ -1,0 +1,57 @@
+# Sixteen Suns
+
+Sixteen Suns is a side-scrolling space shooter with sixteen colorful levels, played with the badge upside down.
+
+Destroy every wave without being shot, hitting anything, running out of fuel or
+overheating your laser. The game is silent, so warnings appear on screen and
+flash the case lights.
+
+## Controls
+
+Hold the badge upside down, with the direction pad under your left thumb. The
+screen stays locked in this orientation.
+
+| Control | Action |
+| --- | --- |
+| Direction pad (touch) | Fly |
+| Far right pad (Back) | Fire; start the game |
+| Second pad from the direction pad (Menu) | Pause |
+| Three buttons on the top edge | Lift 1, 2 and 3, left to right |
+| Home button (not the touch pad) | Quit |
+
+Lift sets how fast the ship climbs and dives. Lift 3 is the most responsive;
+lower settings give finer control in tunnels.
+
+In the Badge Simulator press **Rotate** first, then use K to fire, U to pause,
+and Enter, Right and Left for lift 1, 2 and 3. Its W/A/S/D keys follow the
+unrotated badge, so they are reversed here: S climbs, W dives, A flies right
+and D flies left.
+
+## Each level
+
+Every enemy in a wave has its own color.
+
+1. Swoopers (5): speed up until destroyed.
+2. Trackers (4): fire twin lasers.
+3. Darts (5): thin and fast.
+4. Strikers (4): aim ahead of you and fire a single fast laser.
+5. Saucers (6): arrive from behind, then swing back.
+6. Stalkers (4): fire photon clusters. From level 2 the first hit makes them
+   invisible and the second destroys them.
+7. Asteroid belt: lasts longer on each level.
+
+From level 4, Killer Satellites arrive without warning. After level 16 the
+colors repeat and the game continues.
+
+## Fuel, heat and ships
+
+- Below half a tank, a refueling tunnel appears. Fly in one end and out of the
+  other to refill and score 1000, 2000, then 3000 points. Each is longer and
+  tighter than the last, and the third kind repeats.
+- Every shot heats the laser, more so on later levels. At full heat your ship
+  explodes.
+- You start with five ships and earn another at 5,000 points, at 15,000, and
+  every 10,000 after that.
+
+No network or extra hardware is needed. The top score is kept in
+`/state/sixteen_suns.json`.
