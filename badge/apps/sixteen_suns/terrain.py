@@ -33,6 +33,7 @@ class Tunnel:
         self.length, self.gap, self.sway, self.period = TUNNELS[kind]
         self.end = start + self.length
         self.entered = False
+        self.fuelled = False
 
     def centre(self, along):
         middle = self.length / 2
@@ -177,6 +178,12 @@ class Terrain:
                 return x
             x += COLUMN
         return screen.width
+
+    def at_pump(self, x):
+        """True while a ship flying through the tunnel still has to refuel at the sign."""
+        tunnel = self.tunnel
+        return (bool(tunnel) and tunnel.entered and not tunnel.fuelled
+                and self.camera + x - tunnel.start >= tunnel.length / 2)
 
     def progress(self, x, y):
         """Track the ship through the tunnel; return the kind once it flies out."""

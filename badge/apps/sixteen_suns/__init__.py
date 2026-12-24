@@ -48,7 +48,9 @@ GROUNDS = (
     (90, 200, 140), (228, 92, 92), (120, 186, 232), (236, 226, 200),
 )
 # At least as many colors as the largest wave, so no two enemies in it match.
-FOE_PENS = (MAGENTA, CYAN, YELLOW, RED, BLUE, ORANGE, WHITE)
+FOE_PENS = (GREEN, CYAN, YELLOW, RED, BLUE, ORANGE, WHITE)
+# Reserved for enemies that have taken a hit, so keep it out of FOE_PENS.
+DAMAGED = MAGENTA
 
 HUD_Y = terrain.GROUND_Y
 HUD_H = 240 - HUD_Y
@@ -65,6 +67,7 @@ LIFT_SPEED = (0, 46, 88, 138)
 LIFT_GRIP = (0, 260, 560, 1100)
 THRUST = 92
 FUEL_SECONDS = 135
+REFUEL_RATE = 0.25
 LOW_FUEL = 0.5
 FIRE_MS = 170
 BEAM_MS = 110
@@ -83,6 +86,18 @@ swoopers, cruisers, darts, saucers, satellites = (
     for rows in (sprites.SWOOPER, sprites.CRUISER, sprites.DART, sprites.SAUCER, sprites.SATELLITE)
 )
 FOE_SPRITES = (swoopers, cruisers, darts, cruisers, saucers, cruisers, satellites)
+damaged_swooper, damaged_cruiser, damaged_dart, damaged_saucer = (
+    sprites.bitmap(rows, DAMAGED, BLACK)
+    for rows in (sprites.SWOOPER, sprites.CRUISER, sprites.DART, sprites.SAUCER)
+)
+# Stalkers and satellites are missing: one turns invisible, the other takes a single hit.
+DAMAGED_SPRITES = {
+    foes.SWOOPER: damaged_swooper,
+    foes.TRACKER: damaged_cruiser,
+    foes.DART: damaged_dart,
+    foes.STRIKER: damaged_cruiser,
+    foes.SAUCER: damaged_saucer,
+}
 STAR_PENS = (WHITE, GREY, RED, GREEN, BLUE, MAGENTA, YELLOW, CYAN)
 
 saved = {"top": 0}
@@ -208,6 +223,7 @@ class Game:
     def fresh_ship(self):
         self.ship.place()
         self.fuel = 1.0
+        self.refuelling = False
         self.heat = 0.0
         self.shield = 2.5
         self.fire_wait = 0.0
@@ -340,6 +356,7 @@ class Game:
             return
         self.phase = DYING
         self.dying = 1.7
+        self.refuelling = False
         self.beam = None
         self.light = 1.0
         ship = self.ship
@@ -354,6 +371,9 @@ class Game:
         self.foes.clear()
         self.shots.clear()
         self.rocks.clear()
+        # The new ship starts above any tunnel the last one died in.
+        if self.land.tunnel:
+            self.land.tunnel.entered = False
         if self.ships <= 0:
             self.phase = OVER
             self.over_time = 0.0
@@ -395,9 +415,12 @@ class Game:
             target.hits -= 1
             if target.hits <= 0:
                 self.destroy(target)
-            else:
+            elif target.kind == foes.STALKER:
                 target.visible = False
                 self.burst(end, y, CYAN, 10)
+            else:
+                target.sprite = DAMAGED_SPRITES[target.kind]
+                self.burst(end, y, DAMAGED, 10)
         else:
             self.rocks.remove(target)
             self.burst(end + 4, y, ROCK_EDGE, 6)
@@ -411,15 +434,18 @@ class Game:
         for pin, lift in LIFT_BUTTONS:
             if pin.value() == 0:
                 ship.lift = lift
-        ship.move(dt, pad.held(BUTTON_RIGHT) - pad.held(BUTTON_LEFT),
-                  pad.held(BUTTON_DOWN) - pad.held(BUTTON_UP))
-
-        self.shield = max(0.0, self.shield - dt)
         self.heat = max(0.0, self.heat - HEAT_COOLING * dt)
         self.fire_wait -= dt
         self.beam_time -= dt
         if self.beam_time <= 0:
             self.beam = None
+        if self.refuelling:
+            self.fill_tank(dt)
+            return
+
+        ship.move(dt, pad.held(BUTTON_RIGHT) - pad.held(BUTTON_LEFT),
+                  pad.held(BUTTON_DOWN) - pad.held(BUTTON_UP))
+        self.shield = max(0.0, self.shield - dt)
         if self.fire_wait <= 0 and (pad.held(FIRE) or pad.pressed(FIRE)):
             self.shoot()
             if self.phase != PLAY:
@@ -429,6 +455,12 @@ class Game:
         self.refuel(dt)
         self.collide()
 
+    def fill_tank(self, dt):
+        self.fuel = min(1.0, self.fuel + REFUEL_RATE * dt)
+        if self.fuel >= 1:
+            self.refuelling = False
+            self.land.tunnel.fuelled = True
+
     def refuel(self, dt):
         self.fuel = max(0.0, self.fuel - dt / FUEL_SECONDS)
         if self.fuel <= 0:
@@ -436,9 +468,12 @@ class Game:
             return
         land = self.land
         ship = self.ship
-        kind = land.progress(ship.x + ship.w / 2, ship.y + ship.h)
+        middle = ship.x + ship.w / 2
+        kind = land.progress(middle, ship.y + ship.h)
+        if land.at_pump(middle):
+            self.refuelling = True
+            ship.vy = 0.0
         if kind is not None:
-            self.fuel = 1.0
             self.tunnels_done += 1
             self.light = 0.6
             self.say("REFUELED  +%d" % TUNNEL_POINTS[kind], GREEN, 1.8)
@@ -473,6 +508,14 @@ class Game:
 
     def drift(self, dt):
         """Move everything that keeps going whether or not a ship is flying."""
+        for spark in self.sparks:
+            spark[0] += spark[2] * dt
+            spark[1] += spark[3] * dt
+            spark[4] -= dt
+        self.sparks = [spark for spark in self.sparks if spark[4] > 0]
+        # The world holds still at the pump, so nothing can reach the parked ship.
+        if self.refuelling:
+            return
         self.land.scroll((62 + min(self.level, 16) * 2.5) * dt)
         for star in self.stars:
             star[0] -= star[2] * dt
@@ -489,11 +532,6 @@ class Game:
             rock[0] += rock[2] * dt
             rock[1] = max(3, min(bottom + 14 - rock[4].height, rock[1] + rock[3] * dt))
         self.rocks = [rock for rock in self.rocks if rock[0] > -20]
-        for spark in self.sparks:
-            spark[0] += spark[2] * dt
-            spark[1] += spark[3] * dt
-            spark[4] -= dt
-        self.sparks = [spark for spark in self.sparks if spark[4] > 0]
 
     def update(self):
         dt = min(badge.ticks_delta, 50) / 1000
@@ -556,6 +594,8 @@ class Game:
                 centred("NEW TOP SCORE!", 106, YELLOW)
             if self.over_time > 1:
                 centred("PRESS FIRE", 128, CYAN)
+        elif self.refuelling:
+            centred("REFUELING...", 22, GREEN)
         elif self.message_time > 0:
             centred(self.message, 22, self.message_pen)
         elif self.phase == PLAY and self.heat >= HOT and int(self.clock * 6) % 2:

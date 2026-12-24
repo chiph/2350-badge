@@ -30,7 +30,7 @@ class Foe:
         self.h = sprite.height
         self.level = min(level, 16)
         self.age = 0.0
-        self.hits = 2 if kind == STALKER and level >= 2 else 1
+        self.hits = 2 if level >= 2 and kind != SATELLITE else 1
         self.visible = True
         self.returning = False
         self.cooldown = random.uniform(0.7, 1.3)

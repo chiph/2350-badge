@@ -29,7 +29,9 @@ and D flies left.
 
 ## Each level
 
-Every enemy in a wave has its own color.
+Every enemy in a wave has its own color. From level 2 every enemy ship takes two
+hits: the first turns it magenta and the second destroys it. Asteroids and Killer
+Satellites always take one.
 
 1. Swoopers (5): speed up until destroyed.
 2. Trackers (4): fire twin lasers.
@@ -37,7 +39,7 @@ Every enemy in a wave has its own color.
 4. Strikers (4): aim ahead of you and fire a single fast laser.
 5. Saucers (6): arrive from behind, then swing back.
 6. Stalkers (4): fire photon clusters. From level 2 the first hit makes them
-   invisible and the second destroys them.
+   invisible instead of magenta.
 7. Asteroid belt: lasts longer on each level.
 
 From level 4, Killer Satellites arrive without warning. After level 16 the
@@ -45,9 +47,11 @@ colors repeat and the game continues.
 
 ## Fuel, heat and ships
 
-- Below half a tank, a refueling tunnel appears. Fly in one end and out of the
-  other to refill and score 1000, 2000, then 3000 points. Each is longer and
-  tighter than the last, and the third kind repeats.
+- Below half a tank, a refueling tunnel appears. Fly in and your ship stops at
+  the FUEL sign halfway through until the tank is full. Enemies hold still and
+  your controls are locked meanwhile. Fly out of the other end to score 1000,
+  2000, then 3000 points. Each is longer and tighter than the last, and the
+  third kind repeats.
 - Every shot heats the laser, more so on later levels. At full heat your ship
   explodes.
 - You start with five ships and earn another at 5,000 points, at 15,000, and
