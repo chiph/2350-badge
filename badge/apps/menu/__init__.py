@@ -23,11 +23,16 @@ try:
 except ImportError:
     sparkle = None
 
-try:
-    from mona import shared as shared_mona
-    mona = shared_mona()
-except (ImportError, OSError):
-    mona = None
+# Set to True to bring back the 3D Mona in the lower-right corner.
+SHOW_MONA = False
+
+mona = None
+if SHOW_MONA:
+    try:
+        from mona import shared as shared_mona
+        mona = shared_mona()
+    except (ImportError, OSError):
+        pass
 
 screen.antialias = image.X2
 screen.fill_rule = image.NON_ZERO
