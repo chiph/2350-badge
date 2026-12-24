@@ -27,6 +27,9 @@ APP_ORDER = (
     "show",
 )
 
+# Set to True to bring back the Mona's Expedition tile and its IR beacon listener.
+SHOW_EXPEDITION = False
+
 GAP = 4
 GRID_WIDTH = 312
 TILE = (GRID_WIDTH - (TILES_PER_ROW - 1) * GAP) // TILES_PER_ROW
@@ -346,14 +349,15 @@ class Apps:
         self.achievements = Achievements()
         self.achievements_tile = AchievementsTile(self.achievements)
         self.picker = None
-        tiles.insert(min(POSITION, len(tiles)), self.achievements_tile)
+        if SHOW_EXPEDITION:
+            tiles.insert(min(POSITION, len(tiles)), self.achievements_tile)
 
         for name, columns, rows, position, frame in GALLERY:
             if file_exists(tile_path(name)):
                 tiles.insert(min(position, len(tiles)), Photo(name, columns, rows, frame))
 
         self.apps = self.pack(tiles)
-        boundary = self.achievements_tile.row + self.achievements_tile.rows
+        boundary = self.achievements_tile.row + self.achievements_tile.rows if SHOW_EXPEDITION else math.inf
         # (tile, first row, row after its last, below the picker) for the draw loop
         self.layout = [(tile, tile.row, tile.row + tile.rows, tile.row >= boundary) for tile in self.apps]
         self.want_column = 0
@@ -366,8 +370,9 @@ class Apps:
     def preload_images(self):
         for photo in self.photos:
             photo.load()
-        from achievements import preload_images
-        preload_images(self.achievements)
+        if SHOW_EXPEDITION:
+            from achievements import preload_images
+            preload_images(self.achievements)
 
     def load_photos(self, idle):
         top_row = int(self.scroll // ROW_PITCH) - 1

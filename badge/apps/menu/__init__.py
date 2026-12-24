@@ -12,7 +12,7 @@ badge.default_clear = color.rgb(0, 0, 0)
 
 import ui
 
-from app import shared as shared_apps
+from app import SHOW_EXPEDITION, shared as shared_apps
 from achievements import draw_marquee
 from celebration import Celebration
 from gallery import Viewer, prefetch
@@ -23,19 +23,36 @@ try:
 except ImportError:
     sparkle = None
 
-try:
-    from mona import shared as shared_mona
-    mona = shared_mona()
-except (ImportError, OSError):
-    mona = None
+# Set to True to bring back the 3D Mona in the lower-right corner.
+SHOW_MONA = False
+
+mona = None
+if SHOW_MONA:
+    try:
+        from mona import shared as shared_mona
+        mona = shared_mona()
+    except (ImportError, OSError):
+        pass
+
+# Set to False to start at the app list instead of the LCARS screen.
+SHOW_LCARS = True
 
 screen.antialias = image.X2
 screen.fill_rule = image.NON_ZERO
 
 apps = shared_apps("/system/apps")
-apps.achievements.listen()
+if SHOW_EXPEDITION:
+    apps.achievements.listen()
 tilt = ui.Tilt()
-opening = Opening(apps) if after_cold_boot() else None
+lcars = None
+if SHOW_LCARS:
+    try:
+        from lcars import create
+        lcars = create(sum(1 for app in apps.apps if app.path is not None))
+    except Exception as reason:
+        sys.print_exception(reason)
+on_lcars = lcars is not None
+opening = Opening(apps) if after_cold_boot() and not on_lcars else None
 
 FADE_STEP = 30
 IDLE_MS = 600
@@ -57,8 +74,28 @@ def restore():
     badge.mode(LORES | VSYNC)
 
 
+def update_lcars():
+    """Run the LCARS screen; if it ever fails, fall back to the app list for good."""
+    global fade, lcars, on_lcars
+    try:
+        if not badge.pressed(BUTTON_SELECT):
+            lcars.update()
+            resume_sparkle()
+            return
+        lcars.leave()
+    except Exception as reason:
+        sys.print_exception(reason)
+        lcars = None
+    on_lcars = False
+    fade = 0
+
+
 def update():
-    global fade, opening, viewer, celebration
+    global fade, opening, viewer, celebration, on_lcars
+
+    if on_lcars:
+        update_lcars()
+        return None
 
     if opening is not None:
         opening.advance()
@@ -105,6 +142,9 @@ def update():
             apps.move_vertical(1)
         if badge.pressed(BUTTON_UP):
             apps.move_vertical(-1)
+        if badge.pressed(BUTTON_BACK) and lcars is not None:
+            on_lcars = True
+            return None
 
         if badge.pressed(BUTTON_SELECT):
             if apps.active is apps.achievements_tile:
