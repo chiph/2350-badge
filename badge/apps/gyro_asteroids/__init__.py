@@ -23,12 +23,14 @@ DIM = color.rgb(76, 110, 140)
 ROCK = color.rgb(148, 166, 188)
 ORANGE = color.rgb(255, 171, 83)
 RED = color.rgb(255, 99, 123)
+IMU_PAUSE_MS = 500
 
 world = World(screen.width, screen.height)
 motion = Motion()
 state = "title"
 practice = False
 paused = False
+imu_loss_ms = 0
 stars = [(random.randrange(screen.width), random.randrange(screen.height))
          for _ in range(48)]
 
@@ -63,12 +65,32 @@ def ship_at(x, y, angle, thrust=0):
                  (x + c * 3 - s * 7, y + s * 3 + c * 7)], ORANGE)
 
 
-def draw_field():
+def draw_hud(imu_unavailable):
+    screen.pen = WHITE
+    screen.text("%06d" % world.score, 8, 5)
+    centre("WAVE %02d" % world.wave, 5, CYAN)
+    screen.text("LIVES %d" % world.lives, screen.width - 68, 5)
+    screen.pen = DIM
+    screen.text("THR", 8, screen.height - 16)
+    screen.rectangle(33, screen.height - 13, 61, 4)
+    screen.pen = ORANGE
+    screen.rectangle(33, screen.height - 13, int(world.throttle * 61), 4)
+    screen.pen = DIM
+    screen.text("NO GYRO" if practice else "GYRO", screen.width - 62, screen.height - 16)
+    if imu_unavailable:
+        centre("NO IMU DATA", screen.height - 16, RED)
+    elif state == "play" and not paused:
+        centre("DOWN: pause", screen.height - 16, DIM)
+
+
+def draw_field(imu_unavailable):
     screen.pen = INK
     screen.rectangle(screen.clip)
     screen.pen = DIM
     for x, y in stars:
         screen.line(x, y, x + 1, y)
+    if state in ("play", "over"):
+        draw_hud(imu_unavailable)
     for rock in world.rocks:
         c, s = math.cos(rock["angle"]), math.sin(rock["angle"])
         # Draw wrapped copies only when the outline crosses a screen edge.
@@ -125,6 +147,7 @@ def draw_calibration(reading, dt):
     instructions = {
         "still": ("Hold still in a comfortable pose", "Settling / measuring gyro drift..."),
         "turn": ("Turn CLOCKWISE a quarter turn", "Like a steering wheel, then SELECT"),
+        "turn_retry": ("Return to your starting pose", "SELECT to try the turn again"),
         "neutral": ("Return to your comfortable pose", "SELECT sets neutral tilt"),
         "tilt": ("Tip the TOP EDGE AWAY from you", "About 25 degrees, then SELECT"),
         "ready": ("Test steering and tilt now", "SELECT to launch"),
@@ -139,8 +162,11 @@ def draw_calibration(reading, dt):
         centre("Rotation recorded: %.1f s" % motion.turn_active, 137, CYAN)
         centre("GYRO Z: %+d" % int(reading[5] - motion.bias), 157, DIM)
     elif motion.stage == "ready":
-        turn, throttle = motion.read(reading, dt)
-        world.angle += turn
+        controls = motion.read(reading, dt)
+        throttle = 0
+        if controls is not None:
+            turn, throttle = controls
+            world.angle += turn
         ship_at(screen.width / 2, 147, world.angle, throttle)
         centre("THRUST %d%%" % int(throttle * 100), 176, CYAN)
     else:
@@ -157,36 +183,45 @@ def draw_calibration(reading, dt):
 
 
 def update():
-    global state, practice, paused
-    dt = min(max(badge.ticks_delta / 1000, 0), 0.05)
-    reading = badge.imu()
+    global state, practice, paused, imu_loss_ms
+    elapsed_ms = max(badge.ticks_delta, 0)
+    dt = min(elapsed_ms, 50) / 1000
+    imu_unavailable = False
+    controls = None
     if state in ("play", "over") and not practice:
-        turn, throttle = motion.read(reading, dt)
+        controls = motion.read(badge.imu(), elapsed_ms / 1000, dt)
+        imu_unavailable = controls is None
+    imu_loss_ms = imu_loss_ms + elapsed_ms if imu_unavailable else 0
     was_paused = paused
     if state == "play":
         if badge.pressed(BUTTON_DOWN):
-            paused = not paused
+            if not paused or not imu_unavailable:
+                paused = not paused
         elif paused:
             if badge.pressed(BUTTON_SELECT):
-                paused = False
+                if not imu_unavailable:
+                    paused = False
             elif badge.pressed(BUTTON_LEFT):
                 state = "title"
             elif badge.pressed(BUTTON_RIGHT):
                 practice = False
                 motion.reset()
                 state = "calibrate"
-        if state == "play" and not paused and not was_paused:
+        if imu_loss_ms >= IMU_PAUSE_MS:
+            paused = True
+        if state == "play" and not paused and not was_paused and not imu_unavailable:
             if practice:
                 turn = int(bool(badge.held(BUTTON_RIGHT))) - int(bool(badge.held(BUTTON_LEFT)))
                 world.angle = (world.angle + turn * 3 * dt) % (2 * math.pi)
                 throttle = float(bool(badge.held(BUTTON_UP)))
             else:
+                turn, throttle = controls
                 world.angle = (world.angle + turn) % (2 * math.pi)
             world.advance(dt, throttle,
                           badge.pressed(BUTTON_SELECT) or badge.held(BUTTON_SELECT))
             if world.lives == 0:
                 state = "over"
-    draw_field()
+    draw_field(imu_unavailable)
     if state == "title":
         panel()
         centre("GYRO ASTEROIDS", 49, CYAN)
@@ -203,31 +238,17 @@ def update():
             practice = True
             start_game()
     elif state == "calibrate":
-        draw_calibration(reading, dt)
+        draw_calibration(badge.imu(), dt)
     else:
-        screen.pen = INK
-        screen.rectangle(0, 0, screen.width, 22)
-        screen.pen = WHITE
-        screen.text("%06d" % world.score, 8, 5)
-        centre("WAVE %02d" % world.wave, 5, CYAN)
-        screen.text("LIVES %d" % world.lives, screen.width - 68, 5)
-        screen.pen = INK
-        screen.rectangle(0, screen.height - 24, screen.width, 24)
-        screen.pen = DIM
-        screen.text("THR", 8, screen.height - 16)
-        screen.rectangle(33, screen.height - 13, 61, 4)
-        screen.pen = ORANGE
-        screen.rectangle(33, screen.height - 13, int(world.throttle * 61), 4)
-        screen.pen = DIM
-        screen.text("NO GYRO" if practice else "GYRO", screen.width - 62, screen.height - 16)
         if world.wave_wait > 0 and state == "play" and not paused:
             centre("SECTOR CLEAR", 87, CYAN)
-        if state == "play" and not paused:
-            centre("DOWN: pause", screen.height - 16, DIM)
         if paused:
             panel()
             centre("PAUSED", 72, CYAN)
-            centre("SELECT / DOWN: resume", 103)
+            if imu_unavailable:
+                centre("Waiting for motion sensor", 103, RED)
+            else:
+                centre("SELECT / DOWN: resume", 103)
             centre("RIGHT: motion setup", 126)
             centre("LEFT: title", 149)
             centre("BUTTON PRACTICE - NO GYRO" if practice else "MOTION CONTROLS", 179, DIM)

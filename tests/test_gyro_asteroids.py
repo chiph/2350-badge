@@ -78,6 +78,14 @@ class MotionTests(unittest.TestCase):
         self.assertGreater(first, 0)
         self.assertAlmostEqual(first, second)
 
+    def test_sensor_time_integrates_gyro_while_control_time_caps_game_turn(self):
+        motion = self.calibrated()
+        motion.gain = 0.001
+        turn, _ = motion.read(imu(rotation=1003), 0.1, 0.05)
+        self.assertAlmostEqual(motion.steering_angle, 0.1)
+        self.assertGreater(turn, 0)
+        self.assertLess(turn, flight.MAX_TURN_RATE * 0.05)
+
     def test_thrust_is_proportional_and_neutral_stops_acceleration(self):
         for polarity in (1, -1):
             motion = self.calibrated(tilt=polarity * 0.45, neutral=0.2)
@@ -104,10 +112,12 @@ class MotionTests(unittest.TestCase):
         self.assertIn("No IMU", motion.error)
         motion.calibrate(imu(), 1.6)
         motion.calibrate(imu(), 0.1, True)
-        self.assertEqual(motion.stage, "turn")
-        self.assertIn("Turn smoothly", motion.error)
+        self.assertEqual(motion.stage, "turn_retry")
+        self.assertIn("Quarter turn", motion.error)
         motion.calibrate(imu(), 0.1)
-        self.assertIn("Turn smoothly", motion.error)
+        self.assertIn("Quarter turn", motion.error)
+        motion.calibrate(imu(), 0.1, True)
+        self.assertEqual(motion.stage, "turn")
         motion.calibrate(imu(rotation=100), 1, True)
         motion.calibrate(imu(), 0.1, True)
         motion.calibrate(imu(0.01), 0.1, True)
@@ -115,6 +125,26 @@ class MotionTests(unittest.TestCase):
         self.assertIn("Tilt farther", motion.error)
         motion.calibrate(imu(), 0.1)
         self.assertIn("Tilt farther", motion.error)
+
+    def test_rejected_turn_does_not_contaminate_retry(self):
+        motion = flight.Motion()
+        for _ in range(160):
+            motion.calibrate(imu(rotation=30), 0.01)
+        for rate in (1030, -570):
+            for _ in range(100):
+                motion.calibrate(imu(rotation=rate), 0.01)
+        motion.calibrate(imu(rotation=30), 0.01, True)
+        self.assertEqual(motion.stage, "turn_retry")
+
+        for _ in range(100):
+            motion.calibrate(imu(rotation=-370), 0.01)
+        motion.calibrate(imu(rotation=30), 0.01, True)
+        self.assertEqual(motion.stage, "turn")
+        for _ in range(100):
+            motion.calibrate(imu(rotation=1030), 0.01)
+        motion.calibrate(imu(rotation=30), 0.01, True)
+        self.assertEqual(motion.stage, "neutral")
+        self.assertAlmostEqual(motion.gain, math.pi / 2000)
 
     def test_waiting_and_button_press_spikes_do_not_block_quarter_turn(self):
         motion = flight.Motion()
@@ -191,6 +221,76 @@ class PhysicalButtonTests(unittest.TestCase):
         self.app["motion"].span = 0.45
         self.press("LEFT")
         self.assertEqual(self.app["state"], "title")
+
+    def test_missing_motion_freezes_flight_and_auto_pauses_only_if_persistent(self):
+        self.app["start_game"]()
+        badge = self.app["badge"]
+        world = self.app["world"]
+        motion = self.app["motion"]
+        world.vx = 100
+        motion.gain = 0.001
+        x = world.x
+        badge.imu.return_value = (0, 0, 0, 0, 0, 1000)
+        self.app["update"]()
+        self.assertFalse(self.app["paused"])
+        self.assertEqual(world.x, x)
+        self.assertEqual(motion.steering_angle, 0)
+
+        badge.imu.return_value = imu()
+        self.app["update"]()
+        self.assertGreater(world.x, x)
+        badge.imu.return_value = (0,) * 6
+        badge.ticks_delta = 400
+        self.app["update"]()
+        self.assertFalse(self.app["paused"])
+        badge.ticks_delta = 100
+        self.app["update"]()
+        self.assertTrue(self.app["paused"])
+        self.press("SELECT")
+        self.assertTrue(self.app["paused"])
+        badge.imu.return_value = imu()
+        self.press("SELECT")
+        self.assertFalse(self.app["paused"])
+
+    def test_stalled_frame_uses_elapsed_sensor_time_and_capped_control_time(self):
+        self.app["start_game"]()
+        badge = self.app["badge"]
+        motion = self.app["motion"]
+        motion.gain = 0.001
+        motion.span = 0.45
+        badge.ticks_delta = 100
+        badge.imu.return_value = imu(rotation=1000)
+        self.app["update"]()
+        self.assertAlmostEqual(motion.steering_angle, 0.1)
+        self.assertGreater(self.app["world"].angle, 0)
+        self.assertLess(self.app["world"].angle, flight.MAX_TURN_RATE * 0.05)
+
+    def test_missing_motion_in_preview_blocks_launch_until_recovery(self):
+        self.press("SELECT")
+        motion = self.app["motion"]
+        badge = self.app["badge"]
+        motion.stage = "tilt"
+        badge.imu.return_value = imu(tilt=0.45)
+        self.press("SELECT")
+        self.assertEqual(motion.stage, "ready")
+        badge.imu.return_value = (0,) * 6
+        self.press("SELECT")
+        self.assertEqual(self.app["state"], "calibrate")
+        self.assertEqual(motion.stage, "ready")
+        self.assertIn("No IMU", motion.error)
+        badge.imu.return_value = imu()
+        self.app["update"]()
+        self.assertEqual(motion.error, "")
+        self.press("SELECT")
+        self.assertEqual(self.app["state"], "play")
+
+    def test_practice_does_not_require_motion_sensor(self):
+        self.app["badge"].imu.side_effect = OSError("IMU unavailable")
+        self.press("RIGHT")
+        self.assertTrue(self.app["practice"])
+        self.app["update"]()
+        self.press("DOWN")
+        self.assertTrue(self.app["paused"])
 
     def test_returning_to_neutral_while_paused_or_at_game_over_is_tracked(self):
         for state in ("play", "over"):

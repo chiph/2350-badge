@@ -20,6 +20,8 @@ Open **Gyro Asteroids** and press **Select** for guided motion setup:
 
 During setup, **Down** restarts calibration and **Left** returns to the title.
 Calibration errors remain visible until corrected or setup is restarted.
+If a quarter turn is rejected, return to your starting pose and press
+**Select** to arm a fresh turn without repeating the drift measurement.
 
 During play:
 
@@ -34,6 +36,9 @@ During play:
 - **Hold Select** to fire repeatedly.
 - **Down** pauses. While paused, **Select/Down** resumes, **Left** returns to the
   title, and **Right** restarts motion setup (and the game).
+- If motion readings drop out, play freezes. A brief dropout clears on its
+  own; a longer one pauses the game so you can resume once readings return or
+  restart motion setup with **Right**.
 - After game over, **Select** retries, **Left** returns to the title, and
   **Right** opens motion setup.
 - All in-game actions use the five physical buttons; no Back or Menu button

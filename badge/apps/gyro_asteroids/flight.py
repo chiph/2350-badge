@@ -7,13 +7,14 @@ TAU = math.pi * 2
 STEER_DEAD_ZONE = math.pi / 60
 STEER_FULL_ANGLE = math.pi / 4
 MAX_TURN_RATE = 3.0
+NO_IMU_DATA = "No IMU data - check motion sensor"
 
 
 def pitch(reading):
     ax, ay, az = reading[:3]
     gravity = math.sqrt(ax * ax + ay * ay + az * az)
     if gravity == 0:
-        raise ValueError("IMU has no gravity reading")
+        return None
     return math.asin(max(-1, min(1, az / gravity)))
 
 
@@ -34,22 +35,27 @@ class Motion:
         self.sample_elapsed = 0
         self.bias = 0
         self.noise = 0
-        self.turn = 0
-        self.turn_motion = 0
-        self.turn_active = 0
+        self.clear_turn()
         self.gain = 0
         self.neutral = 0
         self.span = 0
         self.filtered_pitch = 0
         self.steering_angle = 0
 
+    def clear_turn(self):
+        self.turn = 0
+        self.turn_motion = 0
+        self.turn_active = 0
+
     def calibrate(self, reading, dt, confirm=False):
-        if sum(v * v for v in reading[:3]) == 0:
-            self.error = "No IMU data - check motion sensor"
+        tilt = pitch(reading)
+        if tilt is None:
+            self.error = NO_IMU_DATA
             return
+        if self.error == NO_IMU_DATA:
+            self.error = ""
         gz = reading[5]
         if self.stage == "still":
-            self.error = ""
             self.elapsed += dt
             # Let the initial button press settle; ignore isolated motion spikes.
             if self.elapsed >= 0.35:
@@ -71,36 +77,46 @@ class Motion:
             if confirm:
                 # A known physical quarter turn avoids guessing firmware gyro units.
                 if self.turn_active < 0.15 or abs(self.turn) < self.turn_motion * 0.5:
-                    self.error = "Turn smoothly, then press SELECT"
+                    self.clear_turn()
+                    self.error = "Quarter turn not accepted"
+                    self.stage = "turn_retry"
                 else:
                     self.gain = (math.pi / 2) / self.turn
                     self.error = ""
                     self.stage = "neutral"
+        elif self.stage == "turn_retry" and confirm:
+            self.error = ""
+            self.stage = "turn"
         elif self.stage == "neutral" and confirm:
-            self.neutral = pitch(reading)
+            self.neutral = tilt
             self.filtered_pitch = self.neutral
             self.steering_angle = 0
             self.stage = "tilt"
         elif self.stage == "tilt" and confirm:
-            self.span = pitch(reading) - self.neutral
+            self.span = tilt - self.neutral
             if abs(self.span) < 0.15:
                 self.error = "Tilt farther away, then SELECT"
             else:
                 self.error = ""
                 self.stage = "ready"
         elif self.stage == "ready" and confirm:
-            self.filtered_pitch = pitch(reading)
+            self.filtered_pitch = tilt
             self.stage = "done"
 
-    def read(self, reading, dt):
+    def read(self, reading, sensor_dt, control_dt=None):
+        tilt = pitch(reading)
+        if tilt is None:
+            return None
+        if control_dt is None:
+            control_dt = sensor_dt
         rate = (reading[5] - self.bias) * self.gain
         if abs(rate) <= min(self.noise * 3 * abs(self.gain), 0.015):
             rate = 0
-        self.steering_angle = (self.steering_angle + rate * dt + math.pi) % TAU - math.pi
+        self.steering_angle = (self.steering_angle + rate * sensor_dt + math.pi) % TAU - math.pi
         steering = max(0, min(1, (abs(self.steering_angle) - STEER_DEAD_ZONE)
                              / (STEER_FULL_ANGLE - STEER_DEAD_ZONE)))
-        turn = steering * MAX_TURN_RATE * dt * (-1 if self.steering_angle < 0 else 1)
-        self.filtered_pitch += (pitch(reading) - self.filtered_pitch) * (1 - math.exp(-dt / 0.10))
+        turn = steering * MAX_TURN_RATE * control_dt * (-1 if self.steering_angle < 0 else 1)
+        self.filtered_pitch += (tilt - self.filtered_pitch) * (1 - math.exp(-sensor_dt / 0.10))
         demand = (self.filtered_pitch - self.neutral) / self.span
         return turn, max(0, min(1, (demand - 0.06) / 0.94))
 
