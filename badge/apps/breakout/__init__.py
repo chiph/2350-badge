@@ -39,6 +39,7 @@ PADDLE_Y = HEIGHT - 23
 BALL_RADIUS = 3
 BASE_BALL_SPEED = 135
 MAX_FRAME_MS = 40
+EXTRA_LIFE_SCORE = 5000
 DIFFICULTIES = ("easy", "normal", "hard")
 PADDLE_WIDTHS = (72, 58, 44)
 BALL_SPEEDS = (0.85, 1.0, 1.15)
@@ -146,18 +147,19 @@ def award_points(points):
     global score, lives
     previous_score = score
     score += points
-    if score // 10000 > previous_score // 10000:
-        lives += 1
+    previous_milestone = previous_score // EXTRA_LIFE_SCORE
+    current_milestone = score // EXTRA_LIFE_SCORE
+    lives += current_milestone - previous_milestone
 
 
 def complete_level():
     global state, level, transition_at
     if any(not brick[4] for brick in bricks):
         return
-    level += 1
-    if level > WIN_LEVEL:
+    if level >= WIN_LEVEL:
         state = STATE_WON
     else:
+        level += 1
         state = STATE_LEVEL
         transition_at = badge.ticks + 1500
 
@@ -172,7 +174,29 @@ def hit_brick():
         closest_y = clamp(ball_y, y, y + BRICK_H)
         dx = ball_x - closest_x
         dy = ball_y - closest_y
-        if dx * dx + dy * dy >= BALL_RADIUS * BALL_RADIUS:
+        distance_squared = dx * dx + dy * dy
+        if distance_squared >= BALL_RADIUS * BALL_RADIUS:
+            continue
+
+        if distance_squared:
+            distance = math.sqrt(distance_squared)
+            normal_x = dx / distance
+            normal_y = dy / distance
+        elif ball_x < x + BRICK_W / 2:
+            closest_x = x
+            normal_x, normal_y = -1, 0
+        elif ball_x > x + BRICK_W / 2:
+            closest_x = x + BRICK_W
+            normal_x, normal_y = 1, 0
+        elif ball_y < y + BRICK_H / 2:
+            closest_y = y
+            normal_x, normal_y = 0, -1
+        else:
+            closest_y = y + BRICK_H
+            normal_x, normal_y = 0, 1
+
+        velocity_along_normal = ball_vx * normal_x + ball_vy * normal_y
+        if velocity_along_normal >= 0:
             continue
 
         brick[2] -= 1
@@ -180,12 +204,10 @@ def hit_brick():
             brick[4] = True
             award_points(15 if brick[3] == 2 else 10)
 
-        if abs(dx) > abs(dy):
-            ball_vx = -ball_vx
-            ball_x = x - BALL_RADIUS if ball_x < x + BRICK_W / 2 else x + BRICK_W + BALL_RADIUS
-        else:
-            ball_vy = -ball_vy
-            ball_y = y - BALL_RADIUS if ball_y < y + BRICK_H / 2 else y + BRICK_H + BALL_RADIUS
+        ball_vx -= 2 * velocity_along_normal * normal_x
+        ball_vy -= 2 * velocity_along_normal * normal_y
+        ball_x = closest_x + normal_x * BALL_RADIUS
+        ball_y = closest_y + normal_y * BALL_RADIUS
         complete_level()
         return True
     return False
@@ -201,6 +223,7 @@ def step_ball(dt):
     steps = max(1, int(math.ceil(max_distance / 3)))
     step_time = dt / steps
     for _ in range(steps):
+        previous_ball_y = ball_y
         ball_x += ball_vx * step_time
         ball_y += ball_vy * step_time
 
@@ -216,11 +239,14 @@ def step_ball(dt):
             ball_vy = abs(ball_vy)
 
         if ball_vy > 0 and (
-            ball_y + BALL_RADIUS >= PADDLE_Y
-            and ball_y - BALL_RADIUS <= PADDLE_Y + PADDLE_H
-            and paddle_x <= ball_x <= paddle_x + paddle_width()
+            previous_ball_y + BALL_RADIUS <= PADDLE_Y
+            and ball_y + BALL_RADIUS >= PADDLE_Y
+            and paddle_x - BALL_RADIUS
+            <= ball_x
+            <= paddle_x + paddle_width() + BALL_RADIUS
         ):
-            hit = (ball_x - paddle_x) / paddle_width()
+            hit_x = clamp(ball_x, paddle_x, paddle_x + paddle_width())
+            hit = (hit_x - paddle_x) / paddle_width()
             angle = (hit - 0.5) * math.pi / 3
             speed = math.sqrt(ball_vx * ball_vx + ball_vy * ball_vy)
             ball_vx = math.sin(angle) * speed
@@ -281,10 +307,10 @@ def draw_paddle_and_ball():
 
 def draw_intro():
     centred("BREAKOUT", 54, CYAN)
-    centred("Choose difficulty: LEFT / RIGHT", 93, WHITE)
+    centred("Outer bottom buttons: difficulty", 93, WHITE)
     centred("Start level: UP / DOWN  %02d" % starting_level, 113, DIM)
     centred("DIFFICULTY: %s" % difficulty_name().upper(), 139, ORANGE)
-    centred("Middle button: FIRE / START", 174, WHITE)
+    centred("Middle button: start / serve", 174, WHITE)
     centred("Use the outer bottom buttons to move", 194, DIM)
     if int(badge.ticks / 450) % 2:
         centred("PRESS MIDDLE TO PLAY", 215, CYAN)
@@ -345,13 +371,33 @@ def update():
     if state == STATE_LEVEL:
         draw_overlay("LEVEL COMPLETE", "Get ready for level %d" % level, CYAN)
     elif state == STATE_OVER:
-        draw_overlay("GAME OVER", "Middle button to restart", PINK)
+        if badge.pressed(BUTTON_LEFT):
+            state = STATE_INTRO
+            paddle_x = (WIDTH - paddle_width()) / 2
+            draw_background()
+            draw_intro()
+            return
         if badge.pressed(BUTTON_RIGHT):
             start_game()
+            draw_bricks()
+            draw_hud()
+            draw_paddle_and_ball()
+            return
+        draw_overlay("GAME OVER", "Middle: retry | Left: setup", PINK)
     elif state == STATE_WON:
-        draw_overlay("YOU WIN!", "Middle button to play again", ORANGE)
+        if badge.pressed(BUTTON_LEFT):
+            state = STATE_INTRO
+            paddle_x = (WIDTH - paddle_width()) / 2
+            draw_background()
+            draw_intro()
+            return
         if badge.pressed(BUTTON_RIGHT):
             start_game()
+            draw_bricks()
+            draw_hud()
+            draw_paddle_and_ball()
+            return
+        draw_overlay("YOU WIN!", "Middle: retry | Left: setup", ORANGE)
 
 
 run(update)
