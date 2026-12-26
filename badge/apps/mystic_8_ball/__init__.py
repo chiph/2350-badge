@@ -21,6 +21,7 @@ SETTLE_MS = 700
 REVEAL_MS = 800
 GRAVITY = 16384.0
 JOLT = 0.55 * GRAVITY
+SMOOTH_MS = 150  # Matches the previous 0.2 smoothing weight at 30 FPS.
 
 BALL_X = 160
 BALL_Y = 128
@@ -108,9 +109,9 @@ def jolted():
     g = math.sqrt(ax * ax + ay * ay + az * az)
     if smooth_g is None:
         smooth_g = g
-    jolt = abs(g - smooth_g) > JOLT
-    smooth_g += (g - smooth_g) * 0.2
-    return jolt
+    delta = g - smooth_g
+    smooth_g += delta * (1 - math.exp(-badge.ticks_delta / SMOOTH_MS))
+    return abs(delta) > JOLT
 
 
 def change_personality(step):
