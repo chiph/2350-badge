@@ -12,6 +12,7 @@ from personalities import PERSONALITIES
 
 badge.mode(HIRES | VSYNC)
 screen.antialias = image.X2
+screen.fill_rule = image.EVEN_ODD
 
 text_font = missing_details.mona_sans()
 
