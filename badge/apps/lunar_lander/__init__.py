@@ -323,6 +323,9 @@ class Game:
             self.finish_run()
 
     def finish_run(self):
+        self.save_high_score()
+
+    def save_high_score(self):
         if self.score > save["highscore"]:
             save["highscore"] = self.score
             self.new_high = True
@@ -337,8 +340,11 @@ class Game:
         total = (BASE_POINTS + fuel_bonus) * mult
         self.result = (BASE_POINTS, fuel_bonus, mult, total)
         self.score += total
+        self.save_high_score()
         self.state = LANDED
         self.event_at = now
+        self.angle = 0.0
+        self.y = pad[2] - 9
         self.thrusting = False
         self.vx = self.vy = 0.0
 
@@ -415,9 +421,16 @@ class Game:
         t = self.terrain
         foot_hit = any(fy >= t.height(fx) for fx, fy in feet)
         hull_hit = any(py >= t.height(px) for px, py in hull)
-        xa, xb = min(feet[0][0], feet[1][0]), max(feet[0][0], feet[1][0])
-        low_foot = max(feet[0][1], feet[1][1])
-        poke = t.peak_between(xa, xb) < low_foot - 1
+        left, right = sorted(feet, key=lambda foot: foot[0])
+        xa, xb = left[0], right[0]
+        poke = False
+        if xb - xa > 1e-6:
+            for px, py in t.pts:
+                if xa < px < xb:
+                    foot_line_y = left[1] + (right[1] - left[1]) * (px - xa) / (xb - xa)
+                    if py < foot_line_y - 1:
+                        poke = True
+                        break
         if not (foot_hit or hull_hit or poke):
             return
         pad = t.pad_under(xa, xb)
@@ -430,7 +443,6 @@ class Game:
         elif abs(self.vx) > SAFE_VX:
             self.crash("Sideways Drift!", now)
         else:
-            self.y = pad[2] - 9 / max(0.5, math.cos(rad))
             self.land(pad, now)
 
     def emit_exhaust(self, rad):
