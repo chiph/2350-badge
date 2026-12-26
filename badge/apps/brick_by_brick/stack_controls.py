@@ -39,9 +39,9 @@ class Controls:
                 game.move(direction)
         elif direction:
             self.repeat_ms -= elapsed
-            if self.repeat_ms <= 0:
+            while self.repeat_ms <= 0:
                 game.move(direction)
-                self.repeat_ms = 55
+                self.repeat_ms += 55
 
         if self.pad.pressed(self.up):
             game.rotate(1)

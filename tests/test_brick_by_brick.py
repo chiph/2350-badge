@@ -16,7 +16,7 @@ finally:
     sys.path.pop(0)
 
 
-class BlockStackTests(unittest.TestCase):
+class BrickByBrickTests(unittest.TestCase):
     def setUp(self):
         self.game = rules.Game(random.Random(42).randrange)
         self.game.start()
@@ -115,3 +115,18 @@ class BlockStackTests(unittest.TestCase):
         badge.pad.pressed.side_effect = lambda action: action == "up"
         controls.poll(g, 10)
         self.assertEqual((g.x, g.rotation), (1, 1))
+
+    def test_horizontal_repeat_is_consistent_across_frame_rates(self):
+        move_counts = []
+        for frame_ms in (10, 40):
+            badge = Mock()
+            badge.pressed.return_value = False
+            badge.pad.pressed.return_value = False
+            badge.buttons.held.side_effect = lambda action: action == "up"
+            controls = Controls(badge, "up", "down", "left", "right", "select", "menu", "back")
+            game = Mock(state=rules.PLAY)
+            for _ in range(1000 // frame_ms):
+                controls.poll(game, frame_ms)
+            move_counts.append(game.move.call_count)
+
+        self.assertLessEqual(abs(move_counts[0] - move_counts[1]), 1)

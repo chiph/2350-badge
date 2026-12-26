@@ -19,6 +19,10 @@ portrait layout.
 | SELECT | Start or restart after game over |
 | HOME | Return to the badge menu |
 
+In the Badge Simulator, the arrow keys act as the physical switches, while
+W/A/S/D act as the touch D-pad (W/S rotate, A soft-drops, D hard-drops).
+Space or Enter starts the game, and Escape acts as HOME.
+
 Clear lines to score and advance a level every ten lines. Soft drops earn one
 point per cell and hard drops earn two. The outline shows where the current
 piece would land.

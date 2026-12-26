@@ -104,8 +104,12 @@ class Display:
         self.rect(12, 90, self.width - 24, 140, self.border)
         self.rect(14, 92, self.width - 28, 136, self.background)
         if game.state == TITLE:
-            heading, detail, prompt = "BRICK BY BRICK", "D-pad on the right", "SELECT  /  Start"
-        elif game.state == PAUSED:
+            self.text("BRICK BY BRICK", center, 108, self.accent, large=True, center=True)
+            self.text("Switches move", center, 143, self.muted, center=True)
+            self.text("D-pad rotates/drops", center, 166, self.muted, center=True)
+            self.text("SELECT  /  Start", center, 197, self.text_color, center=True)
+            return
+        if game.state == PAUSED:
             heading, detail, prompt = "PAUSED", "MENU  /  Resume", "BACK  /  Restart"
         else:
             heading, detail, prompt = "GAME OVER", self.final_score, "SELECT  /  Restart"
