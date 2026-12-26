@@ -1,0 +1,152 @@
+"""Regression checks for Sixteen Suns using lightweight badge runtime stubs."""
+
+import builtins
+from pathlib import Path
+import random
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+
+APP = Path(__file__).resolve().parents[1] / "badge/apps/sixteen_suns"
+DT = 0.05
+
+
+class SixteenSunsTests(unittest.TestCase):
+    def setUp(self):
+        def surface(width, height):
+            return Mock(width=width, height=height, raw=bytearray(width * height))
+
+        modules = {
+            "badgeware": SimpleNamespace(State=Mock()),
+            "os": SimpleNamespace(chdir=Mock()),
+            "sys": SimpleNamespace(path=[]),
+            "random": random.Random(42),
+        }
+
+        def app_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name in modules:
+                return modules[name]
+            return builtins.__import__(name, globals, locals, fromlist, level)
+
+        self.runtime = {
+            "__builtins__": dict(vars(builtins), __import__=app_import),
+            "badge": Mock(pad=Mock(held=Mock(return_value=False), pressed=Mock(return_value=False))),
+            "screen": surface(320, 240), "image": Mock(side_effect=surface),
+            "color": Mock(), "font": Mock(), "vec2": lambda *coords: coords,
+            "HIRES": 1, "VSYNC": 2, "run": Mock(),
+        }
+        self.runtime.update({"BUTTON_" + key: Mock(value=Mock(return_value=1))
+                             for key in ("BACK", "LEFT", "RIGHT", "UP", "DOWN", "SELECT", "MENU")})
+        for name in ("sprites", "foes", "terrain", "__init__"):
+            path = APP / (name + ".py")
+            namespace = dict(self.runtime)
+            exec(compile(path.read_text(), str(path), "exec"), namespace)
+            modules[name] = SimpleNamespace(**namespace)
+        self.app = modules["__init__"]
+        self.foes = modules["foes"]
+        self.terrain = modules["terrain"]
+        self.game = self.app.game
+        self.game.phase = self.app.PLAY
+        self.game.spawn_wait = 100
+
+    def offer_tunnels(self):
+        self.game.fuel = 0.49
+        self.game.play(DT)
+        return self.game.land.tunnels
+
+    def fly_to(self, world_x, through=None):
+        game = self.game
+        for _ in range(2000):
+            centre = game.land.camera + game.ship.x + (game.ship.w + 2) / 2
+            if centre >= world_x:
+                return
+            if not game.refuelling:
+                if through is None or centre < through.start - 80:
+                    game.ship.y = 103  # The old entry check could refuel from above the roof.
+                else:
+                    along = max(0, min(through.length, centre - through.start))
+                    game.ship.y = self.terrain.TOP + through.centre(along) - game.ship.h / 2
+            game.play(DT)
+            game.drift(DT)
+            self.assertEqual(game.phase, self.app.PLAY)
+        self.fail("Ship did not reach the target distance")
+
+    def test_refuelling_at_first_tunnel_disables_backup_and_resumes_waves(self):
+        first, backup = self.offer_tunnels()
+        self.fly_to(first.end + 16, through=first)
+        self.assertTrue(first.fuelled)
+        self.assertEqual(self.game.score, 1000)
+        self.assertFalse(backup.available)
+        self.assertLess(backup.start - self.game.land.camera, 320)
+        self.game.wave = self.foes.SWOOPER
+        self.game.tint = 0
+        self.game.to_spawn = 1
+        self.game.spawn_wait = 0
+        self.game.play(DT)
+        self.assertEqual(len(self.game.foes), 1)
+        self.game.foes.clear()
+        self.game.spawn_wait = 100
+        self.fly_to(backup.end + 16, through=backup)
+        self.assertFalse(backup.fuelled)
+        self.assertEqual(self.game.score, 1000)
+        self.fly_to(backup.end + 110)
+        later_first, later_backup = self.offer_tunnels()
+        self.assertEqual((later_first.kind, later_backup.kind), (1, 1))
+
+    def test_overflying_first_tunnel_leaves_backup_usable(self):
+        first, backup = self.offer_tunnels()
+        self.fly_to(first.end + 16)
+        self.assertFalse(first.fuelled)
+        self.assertEqual(self.game.score, 0)
+        self.assertLess(self.game.fuel, 0.49)
+        self.fly_to(backup.end + 16, through=backup)
+        self.assertTrue(backup.fuelled)
+        self.assertEqual(self.game.score, 1000)
+
+    def test_missing_both_tunnels_does_not_offer_a_third(self):
+        _, backup = self.offer_tunnels()
+        self.fly_to(backup.end + 300)
+        self.assertFalse(self.game.land.tunnels)
+        self.assertLess(self.game.fuel, 0.49)
+        self.assertEqual(self.game.score, 0)
+        self.game.fuel = DT / 270
+        self.game.play(DT)
+        self.assertEqual(self.game.message, "OUT OF FUEL")
+
+    def test_ram_costs_a_ship_without_destroying_the_enemy_for_points(self):
+        game = self.game
+        game.level = 2
+        game.tint = 0
+        game.shield = 0
+        game.spawn(self.foes.SWOOPER)
+        enemy = game.foes[0]
+        enemy.x, enemy.y = game.ship.x, game.ship.y
+        game.play(DT)
+        self.assertEqual(game.phase, self.app.DYING)
+        self.assertEqual(game.score, 0)
+        game.after_crash()
+        self.assertEqual(game.to_spawn, 1)
+        self.assertEqual(game.reserve(), 3)
+
+    def test_laser_hits_nearest_target_before_wall_or_other_objects(self):
+        game = self.game
+        game.level = 2
+        game.tint = 0
+        game.spawn(self.foes.SWOOPER)
+        game.spawn(self.foes.SWOOPER)
+        front, rear = game.foes
+        front.x, rear.x = 100, 102
+        front.y = rear.y = game.ship.y
+        rock = [101, game.ship.y, 0, 0, self.app.rock_sprites[0]]
+        game.rocks.append(rock)
+        game.land.beam_end = Mock(return_value=101)
+        game.shoot()
+        self.assertEqual((front.hits, rear.hits), (1, 2))
+        self.assertIn(rock, game.rocks)
+        self.assertEqual(game.beam, 101)
+
+    def test_hud_shows_actual_reserves_when_icons_would_overflow(self):
+        self.game.add_score(5000)
+        self.game.hud.draw(self.game)
+        self.assertIn("x5", [call.args[0] for call in self.game.hud.panel.text.call_args_list])

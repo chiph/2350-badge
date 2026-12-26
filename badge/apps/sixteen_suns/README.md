@@ -47,15 +47,21 @@ colors repeat and the game continues.
 
 ## Fuel, heat and ships
 
-- Below half a tank, a refueling tunnel appears. Fly in and your ship stops at
-  the FUEL sign halfway through until the tank is full. Enemies hold still and
-  your controls are locked meanwhile. Fly out of the other end to score 1000,
-  2000, then 3000 points. Each is longer and tighter than the last, and the
-  third kind repeats.
+- Below half a tank, two refueling tunnels appear. Fly into either one and
+  your ship stops at the FUEL sign until the tank is full. Enemies hold still
+  and your flight controls are locked meanwhile. Fly out the other end to
+  score 1000, 2000, then 3000 points. Each successful refuel makes the next
+  pair longer and tighter, until the third kind repeats.
+- Refuel in the first tunnel and gameplay resumes when you exit it. The second
+  tunnel remains as terrain, with no fuel stop or points. Miss both and you
+  won't get another chance on that ship.
 - Every shot heats the laser, more so on later levels. At full heat your ship
   explodes.
+- Ramming an enemy costs you a ship without destroying the enemy or earning
+  points.
 - You start with five ships and earn another at 5,000 points, at 15,000, and
-  every 10,000 after that.
+  every 10,000 after that. The HUD shows a count when you have more than four
+  ships in reserve.
 
 No network or extra hardware is needed. The top score is kept in
 `/state/sixteen_suns.json`.

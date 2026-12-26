@@ -184,8 +184,12 @@ class Hud:
         panel.pen = WHITE
         panel.text("%06d" % score, 262, 2)
         panel.text("%06d" % top, 262, 16)
-        for index in range(min(reserve, SHIPS - 1)):
-            panel.blit(ship_icon, vec2(6 + index * 15, 19))
+        if reserve > SHIPS - 1:
+            panel.blit(ship_icon, vec2(6, 19))
+            panel.text("x%d" % reserve, 21, 16)
+        else:
+            for index in range(reserve):
+                panel.blit(ship_icon, vec2(6 + index * 15, 19))
 
 
 class Game:
@@ -223,7 +227,8 @@ class Game:
     def fresh_ship(self):
         self.ship.place()
         self.fuel = 1.0
-        self.refuelling = False
+        self.refuelling = None
+        self.fuel_tunnels_offered = False
         self.heat = 0.0
         self.shield = 2.5
         self.fire_wait = 0.0
@@ -356,7 +361,8 @@ class Game:
             return
         self.phase = DYING
         self.dying = 1.7
-        self.refuelling = False
+        self.refuelling = None
+        self.land.close_tunnels()
         self.beam = None
         self.light = 1.0
         ship = self.ship
@@ -371,9 +377,6 @@ class Game:
         self.foes.clear()
         self.shots.clear()
         self.rocks.clear()
-        # The new ship starts above any tunnel the last one died in.
-        if self.land.tunnel:
-            self.land.tunnel.entered = False
         if self.ships <= 0:
             self.phase = OVER
             self.over_time = 0.0
@@ -397,21 +400,25 @@ class Game:
         x = int(ship.x) + ship.w
         y = int(ship.y) + 6
         end = self.land.beam_end(x, y)
+        nearest = end
         target = None
         for foe in self.foes:
-            if foe.y - 1 <= y <= foe.y + foe.h and foe.x + foe.w > x and foe.x < end:
+            front = max(x, foe.x)
+            if foe.y - 1 <= y <= foe.y + foe.h and foe.x + foe.w > x and front < nearest:
                 target = foe
-                end = max(x, int(foe.x) + 4)
+                nearest = front
         for rock in self.rocks:
             sprite = rock[4]
-            if rock[1] - 1 <= y <= rock[1] + sprite.height and rock[0] + sprite.width > x and rock[0] < end:
+            front = max(x, rock[0])
+            if rock[1] - 1 <= y <= rock[1] + sprite.height and rock[0] + sprite.width > x and front < nearest:
                 target = rock
-                end = max(x, int(rock[0]) + 3)
-        self.beam = end
+                nearest = front
         self.beam_time = BEAM_MS / 1000
         if target is None:
+            self.beam = end
             return
         if isinstance(target, foes.Foe):
+            end = min(end, max(x, int(target.x) + 4))
             target.hits -= 1
             if target.hits <= 0:
                 self.destroy(target)
@@ -422,9 +429,11 @@ class Game:
                 target.sprite = DAMAGED_SPRITES[target.kind]
                 self.burst(end, y, DAMAGED, 10)
         else:
+            end = min(end, max(x, int(target[0]) + 3))
             self.rocks.remove(target)
             self.burst(end + 4, y, ROCK_EDGE, 6)
             self.add_score(ROCK_POINTS)
+        self.beam = end
 
     # Frame updates
 
@@ -451,48 +460,53 @@ class Game:
             if self.phase != PLAY:
                 return
 
-        self.direct(dt)
-        self.refuel(dt)
-        self.collide()
+        bounds = (ship.x + 4, ship.y + 2, ship.x + ship.w - 2, ship.y + ship.h - 2)
+        self.collide(bounds)
+        if self.phase == PLAY:
+            self.refuel(dt, bounds)
+            if self.phase == PLAY and not self.refuelling:
+                self.direct(dt)
 
     def fill_tank(self, dt):
         self.fuel = min(1.0, self.fuel + REFUEL_RATE * dt)
         if self.fuel >= 1:
-            self.refuelling = False
-            self.land.tunnel.fuelled = True
+            self.refuelling.fuelled = True
+            self.land.close_tunnels(keep=self.refuelling)
+            self.refuelling = None
 
-    def refuel(self, dt):
+    def refuel(self, dt, bounds):
         self.fuel = max(0.0, self.fuel - dt / FUEL_SECONDS)
         if self.fuel <= 0:
             self.crash("OUT OF FUEL")
             return
         land = self.land
-        ship = self.ship
-        middle = ship.x + ship.w / 2
-        kind = land.progress(middle, ship.y + ship.h)
-        if land.at_pump(middle):
-            self.refuelling = True
-            ship.vy = 0.0
-        if kind is not None:
-            self.tunnels_done += 1
-            self.light = 0.6
-            self.say("REFUELED  +%d" % TUNNEL_POINTS[kind], GREEN, 1.8)
-            self.add_score(TUNNEL_POINTS[kind])
-        if self.fuel < LOW_FUEL and not land.tunnel:
-            land.add_tunnel(min(self.tunnels_done, 2))
-            self.alert("LOW FUEL: TUNNEL AHEAD")
+        tunnel = land.progress(*bounds)
+        if tunnel:
+            if tunnel.fuelled:
+                self.fuel_tunnels_offered = False
+                self.tunnels_done += 1
+                points = TUNNEL_POINTS[tunnel.kind]
+                self.light = 0.6
+                self.say("REFUELED  +%d" % points, GREEN, 1.8)
+                self.add_score(points)
+            else:
+                self.refuelling = tunnel
+                self.ship.vy = 0.0
+        if self.fuel < LOW_FUEL and not self.fuel_tunnels_offered and not land.tunnels:
+            self.fuel_tunnels_offered = True
+            land.add_tunnels(min(self.tunnels_done, 2))
+            self.alert("LOW FUEL: TUNNELS AHEAD")
 
-    def collide(self):
+    def collide(self, bounds):
         ship = self.ship
         # The ground is always deadly; the shield only covers flying objects.
-        if self.land.hits(ship.x + 4, ship.y + 2, ship.x + ship.w - 2, ship.y + ship.h - 2):
+        if self.land.hits(*bounds):
             self.crash("SHIP DESTROYED")
             return
         if self.shield > 0:
             return
         for foe in self.foes:
             if ship.overlaps(foe.x + 2, foe.y + 2, foe.w - 4, foe.h - 4):
-                self.destroy(foe)
                 self.crash("SHIP DESTROYED")
                 return
         for x, y, _vx, _vy, kind in self.shots:
@@ -602,15 +616,13 @@ class Game:
             centred("LASER HOT", 22, ORANGE)
 
     def draw_sign(self):
-        tunnel = self.land.tunnel
-        if not tunnel:
-            return
-        x = tunnel.start + tunnel.length / 2 - self.land.camera
-        if -40 < x < 360:
-            screen.font = HUD_FONT
-            screen.pen = BLACK
-            width, height = screen.measure_text("FUEL")
-            screen.text("FUEL", int(x - width / 2), int(tunnel.sign_y() - height))
+        for tunnel in self.land.tunnels:
+            x = tunnel.start + tunnel.length / 2 - self.land.camera
+            if tunnel.available and -40 < x < screen.width + 40:
+                screen.font = HUD_FONT
+                screen.pen = BLACK
+                width, height = screen.measure_text("FUEL")
+                screen.text("FUEL", int(x - width / 2), int(tunnel.sign_y() - height))
 
     def draw_shots(self):
         for x, y, _vx, _vy, kind in self.shots:

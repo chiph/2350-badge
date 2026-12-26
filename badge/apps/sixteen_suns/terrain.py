@@ -17,6 +17,7 @@ COLUMNS = TILES * PER_TILE
 TAPER = 44
 SIGN_W = 56
 CENTRE = 60
+TUNNEL_SPACING = 192
 
 # length, guaranteed clear gap, sway of the centre line, sway period
 TUNNELS = (
@@ -32,6 +33,7 @@ class Tunnel:
         self.kind = kind
         self.length, self.gap, self.sway, self.period = TUNNELS[kind]
         self.end = start + self.length
+        self.available = True
         self.entered = False
         self.fuelled = False
 
@@ -57,7 +59,7 @@ class Terrain:
     def reset(self, pens):
         self.pens = pens
         self.camera = 0.0
-        self.tunnel = None
+        self.tunnels = ()
         self.level = 12
         self.goal = 20
         self.slope = 1
@@ -73,8 +75,8 @@ class Terrain:
     def scroll(self, distance):
         self.camera += distance
         self.fill()
-        if self.tunnel and self.tunnel.end < self.camera - 40:
-            self.tunnel = None
+        if self.tunnels and self.tunnels[-1].end < self.camera - 40:
+            self.tunnels = ()
 
     def recolour(self, pens):
         self.pens = pens
@@ -82,12 +84,20 @@ class Terrain:
             if number >= 0:
                 self.paint(number)
 
-    def add_tunnel(self, kind):
-        self.tunnel = Tunnel(self.next_tile * TILE_W + 128, kind)
+    def add_tunnels(self, kind):
+        first = Tunnel(self.next_tile * TILE_W + 128, kind)
+        self.tunnels = (first, Tunnel(first.end + TUNNEL_SPACING, kind))
+
+    def close_tunnels(self, keep=None):
+        for tunnel in self.tunnels:
+            if tunnel is not keep:
+                tunnel.available = False
 
     def tunnel_near(self):
-        tunnel = self.tunnel
-        return bool(tunnel) and tunnel.start - self.camera < screen.width + 50 and tunnel.end > self.camera
+        for tunnel in self.tunnels:
+            if tunnel.available and tunnel.start - self.camera < screen.width + 50 and tunnel.end > self.camera:
+                return True
+        return False
 
     def ridge(self):
         if abs(self.level - self.goal) <= self.slope:
@@ -101,7 +111,12 @@ class Terrain:
 
     def build(self, number):
         first = number * PER_TILE
-        tunnel = self.tunnel
+        tile_x = first * COLUMN
+        for tunnel in self.tunnels:
+            if tile_x + TILE_W > tunnel.start - 100 and tile_x < tunnel.end + 40:
+                break
+        else:
+            tunnel = None
         for column in range(first, first + PER_TILE):
             slot = column % COLUMNS
             x = column * COLUMN
@@ -179,24 +194,27 @@ class Terrain:
             x += COLUMN
         return screen.width
 
-    def at_pump(self, x):
-        """True while a ship flying through the tunnel still has to refuel at the sign."""
-        tunnel = self.tunnel
-        return (bool(tunnel) and tunnel.entered and not tunnel.fuelled
-                and self.camera + x - tunnel.start >= tunnel.length / 2)
-
-    def progress(self, x, y):
-        """Track the ship through the tunnel; return the kind once it flies out."""
-        tunnel = self.tunnel
-        if not tunnel:
-            return None
-        along = self.camera + x - tunnel.start
-        if along < 0:
-            tunnel.entered = False
-            return None
-        if along < TAPER:
-            tunnel.entered = y > TOP + SLAB
-        elif along > tunnel.length and tunnel.entered:
-            tunnel.entered = False
-            return tunnel.kind
+    def progress(self, x0, y0, x1, y1):
+        """Return an available tunnel when the ship reaches its pump or clears its exit."""
+        left = self.camera + x0
+        middle = self.camera + (x0 + x1) / 2
+        for tunnel in self.tunnels:
+            if not tunnel.available:
+                continue
+            if left >= tunnel.end:
+                tunnel.available = False
+                if tunnel.fuelled:
+                    return tunnel
+                continue
+            if tunnel.fuelled:
+                continue
+            along = middle - tunnel.start
+            if along < 0:
+                tunnel.entered = False
+            elif along < TAPER:
+                tunnel.entered = y0 >= TOP + SLAB + 2
+            elif tunnel.entered and along >= tunnel.length / 2 and tunnel.in_sign(along):
+                roof = tunnel.sign_y()
+                if y0 >= roof and y1 <= roof + tunnel.gap:
+                    return tunnel
         return None
