@@ -248,8 +248,16 @@ def find_original(system: Path) -> Path:
 
 
 def open_badge(mount: Path | None, port: str | None) -> Path:
-    if mount is not None or any(path.is_dir() for path in candidate_mounts()):
+    if mount is not None:
         return find_mount(mount)
+    mounted = [path for path in candidate_mounts() if path.is_dir()]
+    if mounted:
+        if port is not None:
+            raise InstallError(
+                "A BADGER volume is already mounted, so --port cannot identify which badge it belongs to. "
+                "Pass --mount /path/to/BADGER for the mounted badge, or eject it before using --port."
+            )
+        return find_mount(None)
     try:
         mpremote = badge_serial.mpremote_command()
         port = port or badge_serial.find_port(mpremote)

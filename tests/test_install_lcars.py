@@ -156,6 +156,23 @@ class InstallLcarsTest(unittest.TestCase):
         self.assertIn("nothing to undo", output)
         self.assertEqual(self.snapshot(), self.original)
 
+    def test_port_does_not_select_an_ambiguous_mounted_badge(self):
+        mounted = self.badge / "mounted"
+        mounted.mkdir()
+        with mock.patch.object(installer, "candidate_mounts", return_value=[mounted]):
+            with self.assertRaisesRegex(installer.InstallError, "Pass --mount"):
+                installer.open_badge(None, "/dev/selected-badge")
+
+    def test_port_selects_badge_when_no_volume_is_mounted(self):
+        with (
+            mock.patch.object(installer, "candidate_mounts", return_value=[]),
+            mock.patch.object(installer.badge_serial, "mpremote_command", return_value=["mpremote"]),
+            mock.patch.object(installer.badge_serial, "disk_mode", return_value=self.badge) as disk_mode,
+            mock.patch.object(installer.time, "sleep"),
+        ):
+            self.assertEqual(installer.open_badge(None, "/dev/selected-badge"), self.badge)
+        disk_mode.assert_called_once_with(["mpremote"], "/dev/selected-badge", 40)
+
 
 if __name__ == "__main__":
     unittest.main()

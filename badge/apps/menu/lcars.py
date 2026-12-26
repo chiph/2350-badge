@@ -164,7 +164,8 @@ class Dashboard:
             "weather": None,
             "weather_at": 0,
             "github": None,
-            "github_at": 0,
+            "github_user_at": 0,
+            "github_contribs_at": 0,
             "user": "",
             "panels": DEFAULT_PANELS,
         }
@@ -176,6 +177,8 @@ class Dashboard:
         if self.data["user"] != self.user:
             self.data["user"] = self.user
             self.data["github"] = None
+            self.data["github_user_at"] = 0
+            self.data["github_contribs_at"] = 0
         self.ssid = "" if missing_details.missing("WIFI_SSID") else setting("WIFI_SSID")
         self.iss = None
 
@@ -220,16 +223,19 @@ class Dashboard:
         """Carry on from what was saved before the last restart, if it is still fresh."""
         if not clock_valid():
             return
-        saved = [("github", (self.user_feed, self.contribs_feed))]
+        saved = []
+        if self.data["github"] is not None:
+            saved.extend((("github_user", self.user_feed), ("github_contribs", self.contribs_feed)))
         if self.data["weather"] and "next" in self.data["weather"]:
-            saved.append(("weather", (self.weather_feed,)))
+            saved.append(("weather", self.weather_feed))
         if self.data["place_ssid"] == self.ssid:
-            saved.append(("place", (self.place_feed,)))
-        for key, feeds in saved:
-            age = (time.time() - self.data[key + "_at"]) * 1000
-            if self.data.get(key, True) is not None and 0 <= age < feeds[0].every:
-                for feed in feeds:
-                    feed.got_at = badge.ticks - age
+            saved.append(("place", self.place_feed))
+        now = time.time()
+        for key, feed in saved:
+            saved_at = self.data[key + "_at"]
+            age = (now - saved_at) * 1000
+            if saved_at and 0 <= age < feed.every:
+                feed.got_at = badge.ticks - age
 
     def weather_url(self):
         if self.data["lat"] is None:
@@ -339,18 +345,18 @@ class Dashboard:
         }
         self.save("weather")
 
-    def update_github(self, values):
+    def update_github(self, key, values):
         github = self.data["github"] or {"followers": None, "repos": None, "contribs": None, "weeks": []}
         github.update(values)
         self.data["github"] = github
-        self.save("github")
+        self.save(key)
 
     def use_user(self, reply):
-        self.update_github({"followers": reply["followers"], "repos": reply["public_repos"]})
+        self.update_github("github_user", {"followers": reply["followers"], "repos": reply["public_repos"]})
 
     def use_contribs(self, reply):
         weeks = [sum(day["count"] for day in week["contribution_days"]) for week in reply["weeks"][-GRAPH_WEEKS:]]
-        self.update_github({"contribs": reply["total_contributions"], "weeks": weeks})
+        self.update_github("github_contribs", {"contribs": reply["total_contributions"], "weeks": weeks})
 
     def use_iss(self, reply):
         self.iss = (float(reply["latitude"]), float(reply["longitude"]), round(float(reply["altitude"])))
@@ -692,13 +698,29 @@ class Dashboard:
         if panel in ("weather", "forecast"):
             return self.weather_label()
         if panel == "github":
-            feed = self.contribs_feed if self.loading is self.contribs_feed else self.user_feed
-            return self.feed_label(feed, self.data["github"] is not None)
+            return self.github_label()
         if panel == "iss":
             return self.feed_label(self.iss_feed, self.iss is not None)
         if panel == "systems":
             return "CHARGING" if ui.read_battery()[0] else "ON BATTERY"
         return ""
+
+    def github_label(self):
+        github = self.data["github"] or {}
+        feeds = (
+            (self.user_feed, github.get("followers") is not None or github.get("repos") is not None),
+            (self.contribs_feed, github.get("contribs") is not None),
+        )
+        if any(feed.url is None for feed, _ in feeds):
+            return "NOT SET"
+        if any(feed.failed for feed, _ in feeds):
+            return "OLD DATA" if any(has_data for _, has_data in feeds) else "NO DATA"
+        if any(self.loading is feed for feed, _ in feeds):
+            return "UPDATING"
+        if any(feed.got_at is None for feed, _ in feeds):
+            return "OLD DATA" if any(has_data for _, has_data in feeds) else "WAITING"
+        minutes = max(int((badge.ticks - feed.got_at) // MINUTE) for feed, _ in feeds)
+        return "%d MIN AGO" % minutes if minutes else "LIVE"
 
     def update(self):
         """Draw a frame. Returns True when it is time to open the app list."""

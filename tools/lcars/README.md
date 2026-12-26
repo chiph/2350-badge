@@ -89,8 +89,12 @@ To update, get the latest version of this repository and run the installer again
 | `--mona`, `--no-mona` | Show or hide the 3D Mona |
 | `--dry-run` | Show what would change without writing anything |
 | `--undo` | Remove LCARS |
-| `--mount PATH` | Use this BADGER drive if it is not found automatically |
+| `--mount PATH` | Select this BADGER drive directly |
+| `--port PORT` | Select this badge's serial port when more than one badge is connected |
 | `--yes` | Do not ask anything, and keep the badge's current choices |
+| `--no-eject` | Leave the BADGER drive mounted after the installer finishes |
+
+If a BADGER drive is already mounted, use `--mount PATH` to select it. When using `--port`, eject any mounted BADGER drive first so the installer does not mistake a different badge's drive for the selected badge.
 
 ## Remove
 
@@ -124,7 +128,7 @@ Tall, narrow fonts look best. Use `--font` again when you update, or the install
 
 Sun and moon times are worked out on the badge from the date and your approximate location, and are usually within a minute or two. Panels you are not showing do not download anything, except the weather, which also sets the time zone.
 
-Like any website, each service can see your internet address. The results are saved on the badge in `/state/lcars.json`.
+Like any website, each service can see your internet address. The badge caches location, weather, and GitHub data in `/state/lcars.json`. GitHub profile stats and contributions refresh independently, so a successful update of one does not delay retries for the other.
 
 - **Location is approximate.** The city is often a nearby one, and can be wrong on a phone hotspot or VPN. It is looked up again on a different network, or every six hours.
 - **Temperatures** use °F or °C to suit the country.
@@ -150,6 +154,7 @@ Like any website, each service can see your internet address. The results are sa
 | [`install.py`](./install.py) | Installs and removes it |
 | [`make_font.py`](./make_font.py) | Converts a font to the badge's format |
 | [`test_install_lcars.py`](../../tests/test_install_lcars.py) | Installer tests: `python3 -m unittest tests.test_install_lcars` |
+| [`test_lcars_cache.py`](../../tests/test_lcars_cache.py) | GitHub cache tests: `python3 -m unittest tests.test_lcars_cache` |
 | [`test_lcars_sky.py`](../../tests/test_lcars_sky.py) | Checks the sun and moon against US Naval Observatory data: `python3 -m unittest tests.test_lcars_sky` |
 
 The moon picture is from [NASA's Goddard Space Flight Center](https://images.nasa.gov/details/GSFC_20171208_Archive_e001861).
