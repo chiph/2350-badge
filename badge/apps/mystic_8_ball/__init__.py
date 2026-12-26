@@ -20,7 +20,7 @@ SHAKE_MS = 1500
 SETTLE_MS = 700
 REVEAL_MS = 800
 GRAVITY = 16384.0
-JOLT = 0.55 * GRAVITY
+JOLT_SQUARED = (0.55 * GRAVITY) ** 2
 SMOOTH_MS = 150  # Matches the previous 0.2 smoothing weight at 30 FPS.
 
 BALL_X = 160
@@ -51,7 +51,7 @@ last_motion = 0
 revealed_at = 0
 answer_lines = []
 answer_size = 16
-smooth_g = None
+smooth_accel = None
 
 
 def measure(text, size):
@@ -104,14 +104,16 @@ def reveal():
 
 
 def jolted():
-    global smooth_g
+    global smooth_accel
     ax, ay, az = badge.imu()[:3]
-    g = math.sqrt(ax * ax + ay * ay + az * az)
-    if smooth_g is None:
-        smooth_g = g
-    delta = g - smooth_g
-    smooth_g += delta * (1 - math.exp(-badge.ticks_delta / SMOOTH_MS))
-    return abs(delta) > JOLT
+    if smooth_accel is None:
+        smooth_accel = (ax, ay, az)
+        return False
+    sx, sy, sz = smooth_accel
+    dx, dy, dz = ax - sx, ay - sy, az - sz
+    weight = 1 - math.exp(-badge.ticks_delta / SMOOTH_MS)
+    smooth_accel = (sx + dx * weight, sy + dy * weight, sz + dz * weight)
+    return dx * dx + dy * dy + dz * dz > JOLT_SQUARED
 
 
 def change_personality(step):
