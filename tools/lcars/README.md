@@ -104,19 +104,6 @@ python3 tools/lcars/install.py --undo
 
 This puts back the launcher and intro that were on the badge before LCARS. Your apps and their saved data are not affected. Backups stay on the badge in the hidden folder `.badge-app-backups`.
 
-## Font
-
-The screen uses [Antonio](https://fonts.google.com/specimen/Antonio) Bold, a free font in a similar style to the original LCARS typeface. It is included under the [SIL Open Font License](../../badge/apps/menu/lcars-font-license.txt).
-
-To use another TTF or OTF font you have the right to use:
-
-```bash
-python3 -m pip install freetype-py
-python3 tools/lcars/install.py --font MyFont.ttf
-```
-
-Tall, narrow fonts look best. Use `--font` again when you update, or the installer puts Antonio back.
-
 ## How it gets its data
 
 | Data | Source | What is sent |
@@ -159,4 +146,3 @@ Like any website, each service can see your internet address. The badge caches l
 
 The moon picture is from [NASA's Goddard Space Flight Center](https://images.nasa.gov/details/GSFC_20171208_Archive_e001861).
 
-This is an unofficial fan project. LCARS and Star Trek are trademarks of CBS Studios Inc., which has not endorsed it.
