@@ -12,6 +12,7 @@ badge.default_clear = color.rgb(0, 0, 0)
 
 import ui
 
+from badgeware import State
 from app import shared as shared_apps
 from achievements import draw_marquee
 from celebration import Celebration
@@ -35,7 +36,34 @@ screen.fill_rule = image.NON_ZERO
 apps = shared_apps("/system/apps")
 apps.achievements.listen()
 tilt = ui.Tilt()
-opening = Opening(apps) if after_cold_boot() else None
+lcars = None
+on_lcars = False
+
+
+def starts_on_lcars():
+    """Whether the LCARS screen was set to open first. Otherwise, BACK opens it from the app list."""
+    saved = {"start": False}
+    # loading a missing file would create it
+    if file_exists("/state/lcars.json"):
+        State.load("lcars", saved)
+    return saved["start"]
+
+
+def open_lcars():
+    """Switch to the LCARS screen, or stay on the app list if it cannot load."""
+    global lcars, on_lcars
+    if lcars is None:
+        try:
+            from lcars import create
+            lcars = create()
+        except Exception as reason:
+            sys.print_exception(reason)
+    on_lcars = lcars is not None
+
+
+if starts_on_lcars():
+    open_lcars()
+opening = Opening(apps) if after_cold_boot() and not on_lcars else None
 
 FADE_STEP = 30
 IDLE_MS = 600
@@ -57,8 +85,26 @@ def restore():
     badge.mode(LORES | VSYNC)
 
 
+def update_lcars():
+    """Run the LCARS screen, going to the app list when asked or if it fails."""
+    global fade, lcars, on_lcars
+    try:
+        if not lcars.update():
+            resume_sparkle()
+            return
+    except Exception as reason:
+        sys.print_exception(reason)
+        lcars = None
+    on_lcars = False
+    fade = 0
+
+
 def update():
     global fade, opening, viewer, celebration
+
+    if on_lcars:
+        update_lcars()
+        return None
 
     if opening is not None:
         opening.advance()
@@ -105,6 +151,10 @@ def update():
             apps.move_vertical(1)
         if badge.pressed(BUTTON_UP):
             apps.move_vertical(-1)
+        if badge.pressed(BUTTON_BACK):
+            open_lcars()
+            if on_lcars:
+                return None
 
         if badge.pressed(BUTTON_SELECT):
             if apps.active is apps.achievements_tile:
