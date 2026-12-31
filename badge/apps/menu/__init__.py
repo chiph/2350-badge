@@ -12,7 +12,8 @@ badge.default_clear = color.rgb(0, 0, 0)
 
 import ui
 
-from app import SHOW_EXPEDITION, shared as shared_apps
+from badgeware import State
+from app import shared as shared_apps
 from achievements import draw_marquee
 from celebration import Celebration
 from gallery import Viewer, prefetch
@@ -23,29 +24,29 @@ try:
 except ImportError:
     sparkle = None
 
-# Set to False to hide the 3D Mona in the lower-right corner.
-SHOW_MONA = True
-
-mona = None
-if SHOW_MONA:
-    try:
-        from mona import shared as shared_mona
-        mona = shared_mona()
-    except (ImportError, OSError):
-        pass
-
-# Set to True to start on the LCARS screen. Otherwise, BACK opens it from the app list.
-START_ON_LCARS = False
+try:
+    from mona import shared as shared_mona
+    mona = shared_mona()
+except (ImportError, OSError):
+    mona = None
 
 screen.antialias = image.X2
 screen.fill_rule = image.NON_ZERO
 
 apps = shared_apps("/system/apps")
-if SHOW_EXPEDITION:
-    apps.achievements.listen()
+apps.achievements.listen()
 tilt = ui.Tilt()
 lcars = None
 on_lcars = False
+
+
+def starts_on_lcars():
+    """Whether the LCARS screen was set to open first. Otherwise, BACK opens it from the app list."""
+    saved = {"start": False}
+    # loading a missing file would create it
+    if file_exists("/state/lcars.json"):
+        State.load("lcars", saved)
+    return saved["start"]
 
 
 def open_lcars():
@@ -60,7 +61,7 @@ def open_lcars():
     on_lcars = lcars is not None
 
 
-if START_ON_LCARS:
+if starts_on_lcars():
     open_lcars()
 opening = Opening(apps) if after_cold_boot() and not on_lcars else None
 

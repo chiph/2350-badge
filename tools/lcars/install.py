@@ -5,8 +5,7 @@
     python3 tools/lcars/install.py --font LCARS.ttf   install with your own font
     python3 tools/lcars/install.py --undo             put the old launcher back
 
-It asks which changes you want, shows what it will do, and asks before writing
-anything. Updates keep the choices already on the badge. See README.md.
+It shows what it will do and asks before writing anything. See README.md.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -41,35 +39,11 @@ MANAGED = (
     "apps/menu/lcars_moon.png",
     FONT,
     LCARS,
-    APP,
     INIT,
-    INTRO,
 )
+# earlier versions also changed the app list and the intro, so --undo can put them back
+RESTORABLE = (APP, *MANAGED, INTRO)
 BACKUPS = ".badge-app-backups"
-
-# option: file, the setting's name there (newest first), its value on a stock badge,
-# the question to ask, and the value that answering yes gives
-SETTINGS = {
-    "start_on_lcars": (
-        INIT, ("START_ON_LCARS", "SHOW_LCARS"), False, "Start on LCARS instead of the app list?", True
-    ),
-    "intro": (INTRO, ("SHOW_INTRO",), True, "Skip the intro animation at power-on?", False),
-    "expedition": (APP, ("SHOW_EXPEDITION",), True, "Hide the Mona's Expedition tile?", False),
-    "mona": (INIT, ("SHOW_MONA",), True, "Hide the 3D Mona in the corner of the app list?", False),
-}
-
-INTRO_EDITS = (
-    (
-        'DATA_FILE = "animation.bin"\n',
-        "# Set to True to play the intro animation again before the launcher opens.\n"
-        'SHOW_INTRO = False\n\nDATA_FILE = "animation.bin"\n',
-    ),
-    (
-        "fps, shapes, colours, frames = load(DATA_FILE)\n",
-        "if SHOW_INTRO:\n    fps, shapes, colours, frames = load(DATA_FILE)\n",
-    ),
-    ("finished = False\n", "finished = not SHOW_INTRO\n"),
-)
 
 
 class InstallError(RuntimeError):
@@ -88,9 +62,15 @@ def read_badge(path: Path) -> bytes | None:
 
 def check_launcher(system: Path) -> None:
     """Refuse a badge whose other launcher files are from a different version."""
+    if b"SHOW_EXPEDITION" in (read_badge(system / APP) or b"") or b"SHOW_INTRO" in (read_badge(system / INTRO) or b""):
+        raise InstallError(
+            "This badge has an earlier version of LCARS that also changed the app list or intro. "
+            "Nothing was changed. Run this again with --undo, then install."
+        )
     menu = system / "apps" / "menu"
     names = [path.name for path in sorted(MENU.iterdir()) if path.suffix in (".py", ".mpy", ".p3d")]
-    names = [name for name in names if f"apps/menu/{name}" not in MANAGED]
+    # app.py is left alone, and may have the menu icon patch
+    names = [name for name in names if f"apps/menu/{name}" not in (*MANAGED, APP)]
     different = [name for name in names if read_badge(menu / name) != read_source(MENU / name)]
     if different:
         raise InstallError(
@@ -98,19 +78,6 @@ def check_launcher(system: Path) -> None:
             f"starting. Nothing was changed.\nFiles that do not match: {', '.join(different)}\n"
             "LCARS needs the October 2026 firmware; see tools/lcars/README.md."
         )
-
-
-def switch_intro(source: str, show: bool) -> str | None:
-    """Return the badge's intro script with the intro on or off, or None if it is unfamiliar."""
-    if "SHOW_INTRO = " in source:
-        return source.replace(f"SHOW_INTRO = {not show}\n", f"SHOW_INTRO = {show}\n", 1)
-    if any(source.count(old) != 1 for old, _ in INTRO_EDITS):
-        return None
-    if show:
-        return source
-    for old, new in INTRO_EDITS:
-        source = source.replace(old, new)
-    return source
 
 
 def convert_font(path: Path) -> bytes:
@@ -126,42 +93,9 @@ def convert_font(path: Path) -> bytes:
         raise InstallError(f"Could not convert {path.name}: {error}") from error
 
 
-def current_settings(system: Path) -> dict[str, bool]:
-    """Read the choices already on the badge, or the stock ones."""
-    settings = {}
-    for option, (name, keys, stock, _, _) in SETTINGS.items():
-        source = (read_badge(system / name) or b"").decode()
-        found = [re.search(rf"^{key} = (True|False)$", source, re.MULTILINE) for key in keys]
-        settings[option] = next((match[1] == "True" for match in found if match), stock)
-    return settings
-
-
-def choose_settings(system: Path, args: argparse.Namespace) -> dict[str, bool]:
-    settings = current_settings(system)
-    for option, (_, _, _, question, yes) in SETTINGS.items():
-        given = getattr(args, option)
-        if given is not None:
-            settings[option] = given
-        elif not (args.yes or args.dry_run):
-            settings[option] = yes if confirm(question, settings[option] == yes) else not yes
-    return settings
-
-
-def set_value(source: bytes, key: str, value: bool) -> bytes:
-    changed, count = re.subn(rf"(?m)^{key} = (True|False)$", f"{key} = {value}", source.decode())
-    if count != 1:
-        raise InstallError(f"Could not find {key} in this copy of the launcher.")
-    return changed.encode()
-
-
-def plan_install(
-    system: Path, font: Path | None, settings: dict[str, bool]
-) -> tuple[dict[str, bytes], list[str]]:
+def plan_install(system: Path, font: Path | None) -> tuple[dict[str, bytes], list[str]]:
     """Return the files that need writing and anything worth telling the user."""
-    wanted = {name: read_source(REPO / "badge" / name) for name in MANAGED if name not in (FONT, INTRO)}
-    for option, (name, keys, *_) in SETTINGS.items():
-        if name != INTRO:
-            wanted[name] = set_value(wanted[name], keys[0], settings[option])
+    wanted = {name: read_source(REPO / "badge" / name) for name in MANAGED if name != FONT}
     notes = []
 
     if font is not None:
@@ -170,13 +104,6 @@ def plan_install(
         wanted[FONT] = (MENU / "lcars.af").read_bytes()
     elif not (system / FONT).is_file():
         notes.append("No LCARS font: the screen will use Mona Sans. Add one with --font.")
-
-    intro = read_badge(system / INTRO)
-    switched = switch_intro(intro.decode(), settings["intro"]) if intro is not None else None
-    if switched is not None:
-        wanted[INTRO] = switched.encode()
-    elif not settings["intro"]:
-        notes.append("This badge has an unfamiliar intro animation, so it was left on.")
 
     return {name: data for name, data in wanted.items() if read_badge(system / name) != data}, notes
 
@@ -210,8 +137,10 @@ def back_up(system: Path) -> Path:
 def restore(system: Path, folder: Path) -> None:
     existed = json.loads((folder / "manifest.json").read_text())["existed"]
     # the launcher goes back first, so it never looks for files that have gone
-    for name in reversed(MANAGED):
-        if existed.get(name):
+    for name in reversed(RESTORABLE):
+        if name not in existed:
+            continue
+        if existed[name]:
             write_file(system / name, (folder / name).read_bytes())
         else:
             (system / name).unlink(missing_ok=True)
@@ -271,27 +200,20 @@ def open_badge(mount: Path | None, port: str | None) -> Path:
     return found
 
 
-def confirm(question: str, default: bool = False) -> bool:
+def confirm(question: str) -> bool:
     try:
-        answer = input(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().lower()
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
-        answer = ""
-    return answer in ("y", "yes") if answer else default
+        return False
 
 
 def install(system: Path, args: argparse.Namespace) -> None:
     check_launcher(system)
-    settings = choose_settings(system, args)
-    changes, notes = plan_install(system, args.font, settings)
-    print("\nWith these choices, the badge will:")
-    print(f"  start on {'LCARS' if settings['start_on_lcars'] else 'the app list; press BACK there to open LCARS'}")
-    print(f"  {'play' if settings['intro'] else 'skip'} the intro animation")
-    print(f"  {'show' if settings['expedition'] else 'hide'} the Mona's Expedition tile")
-    print(f"  {'show' if settings['mona'] else 'hide'} the 3D Mona")
+    changes, notes = plan_install(system, args.font)
     for note in notes:
         print(f"Note: {note}")
     if not changes:
-        print("LCARS is already installed this way and up to date.")
+        print("LCARS is already installed and up to date.")
         return
     print("Files to change on the badge:")
     for name in changes:
@@ -301,6 +223,7 @@ def install(system: Path, args: argparse.Namespace) -> None:
     elif args.yes or confirm("Back up the current files and install LCARS?"):
         folder = apply(system, changes)
         print(f"LCARS is installed. Backup: {folder.relative_to(system)}")
+        print("Press BACK in the app list to open it. To always start on it, select 47-1701 there.")
         print("Set your Wi-Fi and GitHub username in the badge's Settings app if you have not already.")
     else:
         print("Nothing was changed.")
@@ -321,14 +244,9 @@ def undo(system: Path, args: argparse.Namespace) -> None:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--font", type=Path, help="TTF or OTF font to convert and use for the screen")
-    toggle = argparse.BooleanOptionalAction
-    parser.add_argument("--start-on-lcars", action=toggle, help="start on LCARS, or on the app list")
-    parser.add_argument("--intro", action=toggle, help="play the intro animation at power-on, or skip it")
-    parser.add_argument("--expedition", action=toggle, help="show or hide the Mona's Expedition tile")
-    parser.add_argument("--mona", action=toggle, help="show or hide the 3D Mona in the app list")
     parser.add_argument("--undo", action="store_true", help="remove LCARS and restore the launcher it replaced")
     parser.add_argument("--dry-run", action="store_true", help="show what would change without writing anything")
-    parser.add_argument("--yes", action="store_true", help="do not ask anything; keep the badge's current choices")
+    parser.add_argument("--yes", action="store_true", help="do not ask anything")
     parser.add_argument("--mount", type=Path, help="BADGER drive, if it is not found automatically")
     parser.add_argument("--port", help="serial port, if more than one badge is connected")
     parser.add_argument("--no-eject", action="store_true", help="leave BADGER open afterwards")

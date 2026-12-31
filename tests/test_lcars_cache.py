@@ -30,6 +30,7 @@ class LcarsCacheTest(unittest.TestCase):
         self.lcars.image = Mock()
         self.lcars.screen = SimpleNamespace(width=320, height=240)
         self.lcars.elbow = Mock()
+        self.lcars.BUTTON_UP, self.lcars.BUTTON_DOWN, self.lcars.BUTTON_SELECT = "up", "down", "select"
         self.lcars.time = SimpleNamespace(time=lambda: NOW, gmtime=lambda: (2026,))
 
     def load_state(self, name, data):
@@ -85,3 +86,35 @@ class LcarsCacheTest(unittest.TestCase):
         dashboard.user_feed.fail("unavailable")
 
         self.assertEqual(dashboard.panel_label("github"), "NO DATA")
+
+    def press(self, dashboard, *buttons):
+        for button in buttons:
+            self.lcars.badge.pressed = lambda asked: asked == button
+            left = dashboard.handle_buttons()
+        return left
+
+    def test_start_screen_choice_is_toggled_and_survives_a_restart(self):
+        dashboard = self.lcars.Dashboard()
+        self.press(dashboard, "up", "up", "up", "select")
+        self.assertTrue(self.saved["start"])
+
+        dashboard = self.lcars.Dashboard()
+        dashboard.use_user({"followers": 2, "public_repos": 3})
+        self.assertTrue(self.saved["start"])
+        self.press(dashboard, "up", "up", "select")
+        self.assertFalse(self.saved["start"])
+        self.assertIsNone(dashboard.slot)
+
+        self.press(dashboard, "down", "select")
+        self.assertEqual(dashboard.slot, 0)
+
+    def test_opening_the_app_list_turns_wifi_off_even_while_connecting(self):
+        dashboard = self.lcars.Dashboard()
+        self.lcars.wifi = Mock()
+        self.lcars.wifi.is_connected.return_value = False
+
+        self.assertFalse(self.press(dashboard, "none"))
+        self.lcars.wifi.disconnect.assert_not_called()
+
+        self.assertTrue(self.press(dashboard, "select"))
+        self.lcars.wifi.disconnect.assert_called_once_with()

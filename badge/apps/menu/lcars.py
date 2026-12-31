@@ -66,8 +66,12 @@ PANEL_PITCH = PANEL_HEIGHT + 3
 HEADER = 14
 CLOCK_SIZE = 62
 CAPITAL_HEIGHT = 0.75
+START_TOP = 122
 CHOOSE_TOP = 167
 APPS_TOP = 211
+
+# what UP and DOWN move between in the sidebar; "start" is the block with the registry number
+SIDEBAR_ITEMS = ("start", "panels", "apps")
 
 # the four sections show any of these: top left, top right, bottom left, bottom right
 PANELS = ("weather", "forecast", "sky", "github", "iss", "systems")
@@ -168,6 +172,8 @@ class Dashboard:
             "github_contribs_at": 0,
             "user": "",
             "panels": DEFAULT_PANELS,
+            # read by the launcher, to open this screen before the app list
+            "start": False,
         }
         State.load("lcars", self.data)
         self.panels = list(self.data["panels"])
@@ -208,7 +214,7 @@ class Dashboard:
         self.moon = image.load(MOON_FILE)
         self.sky = None
         self.sky_key = None
-        self.on_choose = False
+        self.highlighted = "apps"
         # the section being changed, or None on the normal screen
         self.slot = None
         self.before = None
@@ -424,13 +430,16 @@ class Dashboard:
             for left, width, pen in bar:
                 target.pen = pen
                 target.rectangle(left, top, width, BAR)
-        block(blue, 122, 42, "47-1701")
-        block(orange if self.on_choose else rust, CHOOSE_TOP, APPS_TOP - 3 - CHOOSE_TOP)
+        def pen(item, usual):
+            return orange if self.highlighted == item else usual
+
+        block(pen("start", blue), START_TOP, 42, "47-1701")
+        block(pen("panels", rust), CHOOSE_TOP, APPS_TOP - 3 - CHOOSE_TOP)
         self.text(target, "PANELS", 6, CHOOSE_TOP + 12, 18, black, width=36)
-        target.pen = rust if self.on_choose else orange
+        target.pen = pen("apps", rust)
         target.shape(shape.rounded_rectangle(0, APPS_TOP, SIDEBAR, 240 - APPS_TOP, 0, 0, 0, 14))
         self.text(target, "APPS", 7, APPS_TOP + 3, 20, black, width=32)
-        middle = CHOOSE_TOP + 21 if self.on_choose else APPS_TOP + 14
+        middle = {"start": START_TOP + 13, "panels": CHOOSE_TOP + 21, "apps": APPS_TOP + 14}[self.highlighted]
         target.pen = black
         target.shape(shape.custom([vec2(45, middle - 5), vec2(52, middle), vec2(45, middle + 5)]))
 
@@ -617,6 +626,8 @@ class Dashboard:
             stardate = ""
         if self.slot is not None:
             date, stardate = "SELECT: CHANGE PANEL", "BACK: DONE"
+        elif self.highlighted == "start":
+            date, stardate = "START ON LCARS: %s" % ("ON" if self.data["start"] else "OFF"), "SELECT: CHANGE"
         self.text(screen, date, RIGHT, 15, 18, tan, right=True)
         self.text(screen, stardate, RIGHT, 30, 18, lilac, right=True)
 
@@ -664,20 +675,28 @@ class Dashboard:
     def handle_buttons(self):
         """Act on the buttons. Returns True to open the app list."""
         if self.slot is None:
+            index = SIDEBAR_ITEMS.index(self.highlighted)
             if badge.pressed(BUTTON_UP):
-                self.on_choose = True
+                index = max(0, index - 1)
             if badge.pressed(BUTTON_DOWN):
-                self.on_choose = False
+                index = min(len(SIDEBAR_ITEMS) - 1, index + 1)
+            self.highlighted = SIDEBAR_ITEMS[index]
             if badge.pressed(BUTTON_SELECT):
-                if not self.on_choose:
+                if self.highlighted == "apps":
                     self.drop_request()
+                    # even while still connecting, as nothing in the app list turns it off
+                    wifi.disconnect()
                     return True
-                self.choose_slot(0)
+                if self.highlighted == "panels":
+                    self.choose_slot(0)
+                else:
+                    self.data["start"] = not self.data["start"]
+                    State.save("lcars", self.data)
             return False
 
         if badge.pressed(BUTTON_BACK):
             self.slot = None
-            self.on_choose = False
+            self.highlighted = "apps"
         elif badge.pressed(BUTTON_SELECT):
             self.next_panel()
         else:
@@ -733,7 +752,7 @@ class Dashboard:
             self.free = badge.disk_free()[2] / 1048576
         labels = [self.panel_label(panel) for panel in self.panels]
         level = round(ui.read_battery()[1])
-        state = (labels, self.panels, self.slot, self.on_choose, self.wifi_label(), level, self.iss, self.sky)
+        state = (labels, self.panels, self.slot, self.highlighted, self.wifi_label(), level, self.iss, self.sky)
         if state != self.drawn:
             self.draw_canvas(labels)
             self.drawn = state
