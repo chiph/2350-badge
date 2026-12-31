@@ -95,8 +95,13 @@ class LcarsCacheTest(unittest.TestCase):
 
     def test_start_screen_choice_is_toggled_and_survives_a_restart(self):
         dashboard = self.lcars.Dashboard()
-        self.press(dashboard, "up", "up", "up", "select")
+        self.press(dashboard, "up", "up", "up")
+        self.assertFalse(dashboard.confirming())
+        self.press(dashboard, "select")
         self.assertTrue(self.saved["start"])
+        self.assertTrue(dashboard.confirming())
+        self.lcars.badge.ticks += self.lcars.CONFIRM_MS
+        self.assertFalse(dashboard.confirming())
 
         dashboard = self.lcars.Dashboard()
         dashboard.use_user({"followers": 2, "public_repos": 3})
@@ -107,6 +112,7 @@ class LcarsCacheTest(unittest.TestCase):
 
         self.press(dashboard, "down", "select")
         self.assertEqual(dashboard.slot, 0)
+        self.assertFalse(dashboard.confirming())
 
     def test_opening_the_app_list_turns_wifi_off_even_while_connecting(self):
         dashboard = self.lcars.Dashboard()

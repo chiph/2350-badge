@@ -223,7 +223,7 @@ def install(system: Path, args: argparse.Namespace) -> None:
     elif args.yes or confirm("Back up the current files and install LCARS?"):
         folder = apply(system, changes)
         print(f"LCARS is installed. Backup: {folder.relative_to(system)}")
-        print("Press BACK in the app list to open it. To always start on it, select 47-1701 there.")
+        print("Touch the BACK pad in the app list to open it. To always start on it, select 47-1701 there.")
         print("Set your Wi-Fi and GitHub username in the badge's Settings app if you have not already.")
     else:
         print("Nothing was changed.")

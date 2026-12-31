@@ -24,15 +24,17 @@ The top shows the time, date, and Wi-Fi status. Below it are four sections, and 
 | BACK | Open LCARS from the app list |
 | HOME | Leave an app and return to your start screen: the app list, or LCARS if you chose that |
 
+BACK is a touch pad: the large round one just below SELECT. The other controls work with either the buttons or the touch pads. To check which pad is which, open **Input Test** in the app list and touch them.
+
 To change the panels, open **PANELS**. Move the white box with the direction buttons, press SELECT until the section shows what you want, then press BACK. If another section already has that panel, the two trade places. Your choices are saved on the badge.
 
 ### Start on LCARS
 
 The badge starts on the app list until you change it:
 
-1. In the app list, press BACK to open LCARS.
+1. In the app list, touch BACK to open LCARS.
 2. Press UP until **47-1701** is highlighted. The top right of the screen shows **START ON LCARS: OFF**.
-3. Press SELECT to change it to **ON**.
+3. Press SELECT. A message at the top confirms that it is now **ON** and that the badge will start on LCARS.
 
 LCARS now opens when the badge starts and when you press HOME in an app. To go back to starting on the app list, do the same again to turn it **OFF**. The choice is saved on the badge and kept when you update.
 

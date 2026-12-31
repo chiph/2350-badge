@@ -67,6 +67,7 @@ HEADER = 14
 CLOCK_SIZE = 62
 CAPITAL_HEIGHT = 0.75
 START_TOP = 122
+CONFIRM_MS = 3000
 CHOOSE_TOP = 167
 APPS_TOP = 211
 
@@ -215,6 +216,7 @@ class Dashboard:
         self.sky = None
         self.sky_key = None
         self.highlighted = "apps"
+        self.confirm_until = 0
         # the section being changed, or None on the normal screen
         self.slot = None
         self.before = None
@@ -630,6 +632,8 @@ class Dashboard:
             date, stardate = "START ON LCARS: %s" % ("ON" if self.data["start"] else "OFF"), "SELECT: CHANGE"
         self.text(screen, date, RIGHT, 15, 18, tan, right=True)
         self.text(screen, stardate, RIGHT, 30, 18, lilac, right=True)
+        if self.confirming():
+            self.draw_confirmation()
 
         for slot, panel in enumerate(self.panels):
             left, top = self.corner(slot)
@@ -637,6 +641,18 @@ class Dashboard:
                 self.draw_station(left, top + HEADER + 9)
             elif panel == "systems":
                 self.draw_attitude(left + 54, top + HEADER + 44)
+
+    def confirming(self):
+        return self.highlighted == "start" and badge.ticks < self.confirm_until
+
+    def draw_confirmation(self):
+        """Cover the clock with what was just set, and what it means."""
+        chosen = self.data["start"]
+        screen.pen = black
+        screen.rectangle(LEFT, 0, screen.width - LEFT, UPPER_BAR)
+        self.text(screen, "START ON LCARS: %s" % ("ON" if chosen else "OFF"), LEFT, 0, 42, orange if chosen else rust, width=RIGHT - LEFT)
+        opens = "LCARS" if chosen else "THE APP LIST"
+        self.text(screen, "SAVED. THE BADGE WILL START ON %s." % opens, LEFT, 41, 18, tan, width=RIGHT - LEFT)
 
     def draw_station(self, left, top):
         lat, lon, _ = self.iss
@@ -692,6 +708,7 @@ class Dashboard:
                 else:
                     self.data["start"] = not self.data["start"]
                     State.save("lcars", self.data)
+                    self.confirm_until = badge.ticks + CONFIRM_MS
             return False
 
         if badge.pressed(BUTTON_BACK):
